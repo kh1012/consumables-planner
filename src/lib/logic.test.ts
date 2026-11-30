@@ -1,0 +1,184 @@
+import { describe, expect, it } from 'vitest'
+import { buildPrompt, GeminiError, parseGeminiResponse } from '../services/gemini'
+import type { ConsumableItem } from '../types'
+import { buildBackup, parseBackup } from './backup'
+import { coupangSearchUrl } from './coupang'
+import { addDays, diffDays, formatDate, isISODate } from './date'
+import { applyStock, markReplaced, normalizeItem, normalizeItems } from './items'
+import { withObjectParticle } from './josa'
+import { dDayLabel, getSchedule, needsPurchase, sortByUrgency } from './schedule'
+
+const base: ConsumableItem = {
+  id: 'a',
+  name: '칫솔모',
+  category: '욕실',
+  cycleDays: 30,
+  lastReplacedAt: '2026-11-01',
+  spareCount: 2,
+  history: [],
+}
+
+describe('date', () => {
+  it('달을 넘겨 더하고 일수를 센다', () => {
+    expect(addDays('2026-11-25', 10)).toBe('2026-12-05')
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01')
+    expect(diffDays('2026-12-01', '2026-12-05')).toBe(4)
+    expect(diffDays('2026-12-05', '2026-12-01')).toBe(-4)
+    expect(diffDays('2028-02-28', '2028-03-01')).toBe(2)
+  })
+
+  it('YYYY-MM-DD 만 날짜로 받는다', () => {
+    expect(isISODate('2026-12-01')).toBe(true)
+    expect(isISODate('2026-02-30')).toBe(false)
+    expect(isISODate('2026-1-01')).toBe(false)
+    expect(isISODate(20261201)).toBe(false)
+  })
+
+  it('올해가 아니면 연도를 붙인다', () => {
+    expect(formatDate('2026-12-04', '2026-12-01')).toBe('12월 4일 (금)')
+    expect(formatDate('2027-01-04', '2026-12-01')).toBe('2027년 1월 4일 (월)')
+  })
+})
+
+describe('schedule', () => {
+  it('남은 일수로 여유 · 임박 · 초과를 나눈다', () => {
+    // 11-01 + 30 = 12-01
+    expect(getSchedule(base, '2026-11-23')).toMatchObject({ nextDate: '2026-12-01', daysLeft: 8, status: 'ok' })
+    expect(getSchedule(base, '2026-11-24').status).toBe('soon')
+    expect(getSchedule(base, '2026-11-30').status).toBe('soon')
+    expect(getSchedule(base, '2026-12-01').status).toBe('overdue')
+    expect(getSchedule(base, '2026-12-03')).toMatchObject({ daysLeft: -2, status: 'overdue', elapsedRatio: 1 })
+  })
+
+  it('D-Day 표기', () => {
+    expect(dDayLabel(3)).toBe('D-3')
+    expect(dDayLabel(0)).toBe('D-Day')
+    expect(dDayLabel(-5)).toBe('D+5')
+  })
+
+  it('다음 교체일이 가까운 순으로 정렬한다', () => {
+    const items = [
+      { ...base, id: 'late', name: '늦음', lastReplacedAt: '2026-11-30' },
+      { ...base, id: 'over', name: '지남', lastReplacedAt: '2026-10-01' },
+      { ...base, id: 'soon', name: '곧', lastReplacedAt: '2026-11-05' },
+    ]
+    expect(sortByUrgency(items, '2026-12-01').map((s) => s.item.id)).toEqual(['over', 'soon', 'late'])
+  })
+
+  it('구매 필요: 여분 0 이고 14일 안이거나 지난 품목', () => {
+    const today = '2026-12-01'
+    expect(needsPurchase({ ...base, spareCount: 0, lastReplacedAt: '2026-11-15' }, today)).toBe(true) // D-14
+    expect(needsPurchase({ ...base, spareCount: 0, lastReplacedAt: '2026-11-16' }, today)).toBe(false) // D-15
+    expect(needsPurchase({ ...base, spareCount: 0, lastReplacedAt: '2026-10-01' }, today)).toBe(true) // 지남
+    expect(needsPurchase({ ...base, spareCount: 1, lastReplacedAt: '2026-10-01' }, today)).toBe(false)
+  })
+})
+
+describe('items', () => {
+  it('교체 완료는 오늘로 바꾸고 이전 날짜를 기록하고 여분을 1 줄인다', () => {
+    const next = markReplaced(base, '2026-12-01')
+    expect(next).toMatchObject({ lastReplacedAt: '2026-12-01', history: ['2026-11-01'], spareCount: 1 })
+    expect(markReplaced({ ...base, spareCount: 0 }, '2026-12-01').spareCount).toBe(0)
+  })
+
+  it('재고 반영은 같은 품목을 합쳐 더한다', () => {
+    const items = [base, { ...base, id: 'b', name: '필터', spareCount: 0 }]
+    const result = applyStock(items, [
+      { itemId: 'a', matchedName: '칫솔모 4입', addedQuantity: 4 },
+      { itemId: 'a', matchedName: '칫솔모 2입', addedQuantity: 2 },
+      { itemId: 'b', matchedName: '필터', addedQuantity: 0 },
+      { itemId: 'zzz', matchedName: '없는 품목', addedQuantity: 3 },
+    ])
+    expect(result.items.map((i) => i.spareCount)).toEqual([8, 0])
+    expect(result).toMatchObject({ changed: 1, total: 6 })
+  })
+
+  it('저장된 값을 고쳐 읽고 이름 없는 항목은 버린다', () => {
+    const item = normalizeItem({ name: '  필터 ', cycleDays: '45', spareCount: -3, history: ['2026-01-02', 'x'] }, '2026-12-01')
+    expect(item).toMatchObject({
+      name: '필터',
+      category: '기타',
+      cycleDays: 45,
+      spareCount: 0,
+      lastReplacedAt: '2026-12-01',
+      history: ['2026-01-02'],
+    })
+    expect(item?.id).toMatch(/^[0-9a-f-]{36}$/)
+    expect(normalizeItems([{ name: '' }, null, base, { ...base }])).toHaveLength(2)
+    expect(normalizeItems('nope')).toEqual([])
+  })
+})
+
+describe('backup', () => {
+  it('내보낸 파일을 다시 읽는다', () => {
+    const text = JSON.stringify(buildBackup([base]))
+    expect(parseBackup(text)).toEqual([base])
+    expect(parseBackup(JSON.stringify([base]))).toEqual([base])
+  })
+
+  it('형식이 다르면 알기 쉬운 메시지를 낸다', () => {
+    expect(() => parseBackup('{')).toThrow('JSON 파일이 아니에요.')
+    expect(() => parseBackup('{"foo":1}')).toThrow('백업 파일이 아니에요')
+    expect(() => parseBackup('[{"x":1}]')).toThrow('읽을 수 있는 소모품이 없어요')
+  })
+})
+
+describe('gemini', () => {
+  const ids = new Set(['a', 'b'])
+  const wrap = (text: string) => ({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }] })
+
+  it('프롬프트에 등록 목록과 수량 규칙을 넣는다', () => {
+    const prompt = buildPrompt([{ id: 'a', name: '오랄비 칫솔모' }])
+    expect(prompt).toContain('itemId: "a", name: "오랄비 칫솔모"')
+    expect(prompt).toContain('× 주문 수량')
+  })
+
+  it('등록된 itemId 와 1 이상 수량만 남기고 합친다', () => {
+    const data = wrap(
+      JSON.stringify([
+        { itemId: 'a', matchedName: '칫솔모 4입', addedQuantity: 8 },
+        { itemId: 'a', matchedName: '칫솔모 리필', addedQuantity: 2 },
+        { itemId: 'b', matchedName: '필터', addedQuantity: 0 },
+        { itemId: 'x', matchedName: '모르는 것', addedQuantity: 3 },
+      ]),
+    )
+    expect(parseGeminiResponse(data, ids)).toEqual([
+      { itemId: 'a', matchedName: '칫솔모 4입 + 칫솔모 리필', addedQuantity: 10 },
+    ])
+  })
+
+  it('코드 블록으로 감싼 답과 생각 part 를 처리한다', () => {
+    const data = {
+      candidates: [
+        {
+          content: {
+            parts: [
+              { text: '생각 중', thought: true },
+              { text: '```json\n[{"itemId":"b","matchedName":"브리타","addedQuantity":"3"}]\n```' },
+            ],
+          },
+        },
+      ],
+    }
+    expect(parseGeminiResponse(data, ids)).toEqual([{ itemId: 'b', matchedName: '브리타', addedQuantity: 3 }])
+  })
+
+  it('빈 답, 막힌 답, 깨진 답은 GeminiError', () => {
+    expect(parseGeminiResponse(wrap('[]'), ids)).toEqual([])
+    expect(() => parseGeminiResponse({ promptFeedback: { blockReason: 'SAFETY' } }, ids)).toThrow(GeminiError)
+    expect(() => parseGeminiResponse(wrap('not json'), ids)).toThrow('읽지 못했어요')
+    expect(() => parseGeminiResponse({}, ids)).toThrow('비어 있어요')
+  })
+})
+
+describe('기타', () => {
+  it('쿠팡 검색 주소', () => {
+    expect(coupangSearchUrl(' 브리타 필터 ')).toBe('https://www.coupang.com/np/search?q=%EB%B8%8C%EB%A6%AC%ED%83%80%20%ED%95%84%ED%84%B0')
+  })
+
+  it('을/를', () => {
+    expect(withObjectParticle('칫솔모')).toBe('칫솔모를')
+    expect(withObjectParticle('필터 6입')).toBe('필터 6입을')
+    expect(withObjectParticle('Brita')).toBe('Brita을(를)')
+  })
+})
