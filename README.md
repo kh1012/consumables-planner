@@ -41,6 +41,7 @@ npm run deploy     # 시험 → BASE_PATH=/<저장소 이름>/ 로 빌드 → di
 ```
 
 - GitHub Pages 원본은 `gh-pages` 브랜치 루트
+- GitHub Free 에서는 private 저장소에 Pages 를 켤 수 없다. 저장소를 공개로 바꾸거나 Pro 요금제가 필요하다(코드에는 비밀 값이 없고, 자료는 각 기기 LocalStorage 에만 있다)
 - push 할 때마다 자동 배포하려면 `docs/github-pages-workflow.yml` 을 `.github/workflows/deploy.yml` 로 옮기고 Pages 원본을 GitHub Actions 로 바꾼다. 이 파일을 push 하려면 gh 토큰에 `workflow` 권한이 필요하다(`gh auth refresh -h github.com -s workflow`)
 
 ## 자료 형식
