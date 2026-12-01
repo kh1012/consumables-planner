@@ -27,10 +27,10 @@ function canReadClipboard(): boolean {
   return typeof navigator.clipboard?.readText === 'function'
 }
 
-function canShareFiles(files: File[], text?: string): boolean {
+function canShareFiles(files: File[]): boolean {
   if (files.length === 0 || typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') return false
   try {
-    return navigator.canShare(text ? { files, text } : { files })
+    return navigator.canShare({ files })
   } catch {
     return false
   }
@@ -104,16 +104,16 @@ export function GeminiAppSheet({ open, items, returning = false, onClose, onResu
     saveAppPromptSnapshot(items)
     started.current = true
     setError('')
-    // 공유 창은 누른 순간에 바로 열어야 해서 복사보다 먼저 부른다. 프롬프트는 공유 글로도 함께 보낸다
-    const data = canShareFiles(files, prompt) ? { files, text: prompt } : { files }
-    navigator.share(data).then(
+    // 사진만 공유한다. 글을 함께 넣으면 사진만 받는 앱(Gemini 공유 확장 등)이 공유 창에서 빠질 수 있다.
+    // 프롬프트는 먼저 클립보드에 복사해 두고 Gemini 입력 칸에 붙여 넣게 한다
+    if (!copied) copyPrompt()
+    navigator.share({ files }).then(
       () => setSent(true),
       (caught: unknown) => {
         if (caught instanceof DOMException && caught.name === 'AbortError') return
         setError('공유 창을 열지 못했어요. 한 번 더 눌러 주세요.')
       },
     )
-    copyPrompt()
   }
 
   const read = (value: string) => {
@@ -207,7 +207,7 @@ export function GeminiAppSheet({ open, items, returning = false, onClose, onResu
         <Step n={2} done={sent} title={shareable ? 'Gemini 로 보내기' : '프롬프트 복사하고 Gemini 열기'}>
           <p className="mt-0.5 text-[13px] leading-[18px] text-ink-3">
             {shareable
-              ? '공유 창에서 Gemini 를 고르고 보내기를 눌러요. 프롬프트가 들어가 있지 않으면 길게 눌러 붙여 넣어요.'
+              ? '공유 창에서 Gemini 를 고르고, 입력 칸에 복사해 둔 프롬프트를 붙여 넣어 보내요.'
               : `Gemini 에서 사진을 첨부하고, 복사한 프롬프트를 붙여 넣어 보내요. 등록한 소모품 ${items.length}개가 들어가요.`}
           </p>
           <div className="mt-2.5 flex gap-2">
@@ -215,13 +215,16 @@ export function GeminiAppSheet({ open, items, returning = false, onClose, onResu
               {shareable ? <Send size={17} /> : <Copy size={17} />}
               {shareable ? 'Gemini 로 보내기' : copied ? '다시 복사하고 열기' : '복사하고 Gemini 열기'}
             </Button>
-            {shareable && (
-              <Button variant="secondary" onClick={copyPrompt} aria-label="프롬프트만 복사">
-                {copied ? <Check size={17} /> : <Copy size={17} />}
-                {copied ? '복사됨' : '프롬프트'}
-              </Button>
-            )}
           </div>
+          {shareable && (
+            <p className="mt-2 text-[13px] leading-[18px] text-ink-3">
+              공유 창에 Gemini 가 없으면 앱 줄 맨 끝 "더 보기"에서 찾아 보거나,{' '}
+              <button type="button" onClick={openGemini} className="font-semibold text-ink-2 underline underline-offset-2">
+                프롬프트 복사하고 Gemini 열기
+              </button>
+              를 눌러 Gemini 에서 사진을 첨부해요.
+            </p>
+          )}
           {showPrompt && (
             <textarea
               readOnly
