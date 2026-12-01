@@ -11,7 +11,7 @@ import {
 } from '../lib/appPrompt'
 import { MAX_IMAGES, toPngBlob } from '../lib/image'
 import type { ConsumableItem } from '../types'
-import { Button } from './Button'
+import { Button, LinkButton } from './Button'
 import { Sheet } from './Sheet'
 import { useToast } from './toast-context'
 
@@ -92,8 +92,13 @@ export function GeminiAppSheet({ open, items, returning = false, onClose, onResu
     }
   }
 
-  /** 사진과 프롬프트를 클립보드에 함께 넣고 Gemini 를 연다. Gemini 입력 칸에 한 번 붙여 넣으면 둘 다 들어가는지 보는 방법 */
-  const copyAllAndOpen = () => {
+  // Gemini 는 window.open 이 아니라 링크(<a href>, 새 창 없이)를 눌러 연다. iOS 는 window.open 으로 다른 앱을 열면
+  // 돌아왔을 때 이 앱이 하얀 화면으로 남는다(WebKit 버그 199029). 링크는 Gemini 앱이 열리면 이 화면을 그대로 두고,
+  // 앱이 없어 Gemini 웹으로 넘어가더라도 돌아오면 다시 불러 보낸 상태(LocalStorage)에서 결과 붙여넣기 창부터 연다.
+  // 아래 두 함수는 그 링크의 onClick 이라, 복사와 상태 저장만 하고 열기는 링크에 맡긴다.
+
+  /** 사진과 프롬프트를 클립보드에 함께 넣는다 */
+  const copyAll = () => {
     if (!pngs || pngs.length === 0) return
     saveAppPromptSnapshot(items)
     started.current = true
@@ -110,7 +115,6 @@ export function GeminiAppSheet({ open, items, returning = false, onClose, onResu
         ),
     )
     setSent(true)
-    window.open(GEMINI_APP_URL, '_blank', 'noopener')
   }
 
   const copyPrompt = () => {
@@ -130,9 +134,8 @@ export function GeminiAppSheet({ open, items, returning = false, onClose, onResu
     started.current = true
     setSent(true)
     setError('')
-    // 복사와 새 창 열기 모두 사용자가 누른 순간에 해야 iOS 가 막지 않는다
+    // 복사는 사용자가 누른 순간에 해야 iOS 가 막지 않는다
     copyPrompt()
-    window.open(GEMINI_APP_URL, '_blank', 'noopener')
   }
 
   const shareToGemini = () => {
@@ -248,16 +251,21 @@ export function GeminiAppSheet({ open, items, returning = false, onClose, onResu
               ? '사진과 프롬프트를 함께 복사하고 Gemini 를 열어요. Gemini 입력 칸을 길게 눌러 붙여 넣고, 사진이 붙었는지 본 뒤 보내요.'
               : `Gemini 에서 사진을 첨부하고, 복사한 프롬프트를 붙여 넣어 보내요. 등록한 소모품 ${items.length}개와 분류가 들어가요.`}
           </p>
-          {copyable ? (
-            <Button variant={sent ? 'secondary' : 'primary'} block className="mt-2.5" disabled={!pngs} onClick={copyAllAndOpen}>
-              {pngs ? <Copy size={17} /> : <LoaderCircle size={17} className="animate-spin" />}
-              {pngs ? '사진과 프롬프트 복사하고 Gemini 열기' : '사진 준비 중'}
+          {copyable && !pngs ? (
+            <Button variant={sent ? 'secondary' : 'primary'} block className="mt-2.5" disabled>
+              <LoaderCircle size={17} className="animate-spin" />
+              사진 준비 중
             </Button>
+          ) : copyable ? (
+            <LinkButton href={GEMINI_APP_URL} variant={sent ? 'secondary' : 'primary'} block className="mt-2.5" onClick={copyAll}>
+              <Copy size={17} />
+              사진과 프롬프트 복사하고 Gemini 열기
+            </LinkButton>
           ) : (
-            <Button variant={sent ? 'secondary' : 'primary'} block className="mt-2.5" onClick={openGemini}>
+            <LinkButton href={GEMINI_APP_URL} variant={sent ? 'secondary' : 'primary'} block className="mt-2.5" onClick={openGemini}>
               <Copy size={17} />
               {copied ? '다시 복사하고 열기' : '복사하고 Gemini 열기'}
-            </Button>
+            </LinkButton>
           )}
           {files.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px] leading-[18px]">
@@ -268,9 +276,9 @@ export function GeminiAppSheet({ open, items, returning = false, onClose, onResu
                 </button>
               )}
               {copyable && (
-                <button type="button" onClick={openGemini} className="font-semibold text-ink-2 underline underline-offset-2">
+                <a href={GEMINI_APP_URL} onClick={openGemini} className="font-semibold text-ink-2 underline underline-offset-2">
                   프롬프트만 복사하고 Gemini 열기
-                </button>
+                </a>
               )}
             </div>
           )}

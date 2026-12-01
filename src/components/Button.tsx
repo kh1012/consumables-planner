@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from 'react'
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes } from 'react'
 
 type Variant = 'primary' | 'secondary' | 'danger' | 'danger-soft' | 'plain'
 type Size = 'lg' | 'md' | 'sm'
@@ -23,14 +23,23 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   block?: boolean
 }
 
+function buttonClass(variant: Variant, size: Size, block: boolean, className: string): string {
+  return `pressable inline-flex shrink-0 items-center justify-center gap-1.5 font-semibold whitespace-nowrap disabled:opacity-35 ${VARIANT[variant]} ${SIZE[size]} ${block ? 'w-full' : ''} ${className}`
+}
+
 export function Button({ variant = 'primary', size = 'md', block = false, className = '', ...props }: ButtonProps) {
-  return (
-    <button
-      type="button"
-      {...props}
-      className={`pressable inline-flex shrink-0 items-center justify-center gap-1.5 font-semibold whitespace-nowrap disabled:opacity-35 ${VARIANT[variant]} ${SIZE[size]} ${block ? 'w-full' : ''} ${className}`}
-    />
-  )
+  return <button type="button" {...props} className={buttonClass(variant, size, block, className)} />
+}
+
+export interface LinkButtonProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
+  variant?: Variant
+  size?: Size
+  block?: boolean
+}
+
+/** 단추 모양의 링크. 다른 앱을 여는 주소는 window.open 대신 이것으로 연다 */
+export function LinkButton({ variant = 'primary', size = 'md', block = false, className = '', ...props }: LinkButtonProps) {
+  return <a {...props} className={buttonClass(variant, size, block, className)} />
 }
 
 export function IconButton({
