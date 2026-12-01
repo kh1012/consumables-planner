@@ -1,4 +1,4 @@
-import { Check, ClipboardPaste, Copy, ImagePlus, Send } from 'lucide-react'
+import { Check, ClipboardPaste, Copy, ImagePlus, LoaderCircle, Send } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import {
   buildAppPrompt,
@@ -7,7 +7,7 @@ import {
   parseAppResult,
   saveAppPromptSnapshot,
 } from '../lib/appPrompt'
-import { MAX_IMAGES } from '../lib/image'
+import { MAX_IMAGES, toPngBlob } from '../lib/image'
 import type { ConsumableItem, StockMatch } from '../types'
 import { Button } from './Button'
 import { Sheet } from './Sheet'
@@ -36,6 +36,10 @@ function canShareFiles(files: File[]): boolean {
   }
 }
 
+function canCopyImages(): boolean {
+  return typeof ClipboardItem !== 'undefined' && typeof navigator.clipboard?.write === 'function'
+}
+
 function useObjectUrls(files: File[]): string[] {
   const urls = useMemo(() => files.map((file) => URL.createObjectURL(file)), [files])
   useEffect(() => () => urls.forEach((url) => URL.revokeObjectURL(url)), [urls])
@@ -60,6 +64,9 @@ export function GeminiAppSheet({ open, items, returning = false, onClose, onResu
   const urls = useObjectUrls(files)
   const prompt = buildAppPrompt(items)
   const shareable = canShareFiles(files)
+  const copyable = files.length > 0 && canCopyImages()
+  // 클립보드에 넣을 PNG 는 사진을 고를 때 미리 만든다. 누른 순간 바로 복사하고 Gemini 를 열어야 해서
+  const [pngs, setPngs] = useState<Blob[] | null>(null)
   const started = useRef(false)
 
   // 보내기를 누른 뒤 이 앱이 가려지면(Gemini 로 넘어가면) 보낸 것으로 본다
@@ -74,8 +81,34 @@ export function GeminiAppSheet({ open, items, returning = false, onClose, onResu
   const pickFiles = (picked: File[]) => {
     if (picked.length === 0) return
     if (picked.length > MAX_IMAGES) toast({ message: `사진은 한 번에 ${MAX_IMAGES}장까지 보낼 수 있어요. 앞의 ${MAX_IMAGES}장만 골랐어요.` })
-    setFiles(picked.slice(0, MAX_IMAGES))
+    const chosen = picked.slice(0, MAX_IMAGES)
+    setFiles(chosen)
     setError('')
+    setPngs(null)
+    if (canCopyImages()) {
+      Promise.all(chosen.map((file) => toPngBlob(file))).then(setPngs, () => setPngs([]))
+    }
+  }
+
+  /** 사진과 프롬프트를 클립보드에 함께 넣고 Gemini 를 연다. Gemini 입력 칸에 한 번 붙여 넣으면 둘 다 들어가는지 보는 방법 */
+  const copyAllAndOpen = () => {
+    if (!pngs || pngs.length === 0) return
+    saveAppPromptSnapshot(items)
+    started.current = true
+    setError('')
+    const clipboardItems = [
+      ...pngs.map((png) => new ClipboardItem({ 'image/png': png })),
+      new ClipboardItem({ 'text/plain': new Blob([prompt], { type: 'text/plain' }) }),
+    ]
+    navigator.clipboard.write(clipboardItems).then(
+      () => setCopied(true),
+      () =>
+        setError(
+          '이 기기에서는 사진과 글을 함께 복사하지 못했어요. 공유 창으로 보내거나, 프롬프트만 복사하고 Gemini 에서 사진을 첨부해 주세요.',
+        ),
+    )
+    setSent(true)
+    window.open(GEMINI_APP_URL, '_blank', 'noopener')
   }
 
   const copyPrompt = () => {
@@ -204,26 +237,37 @@ export function GeminiAppSheet({ open, items, returning = false, onClose, onResu
           )}
         </Step>
 
-        <Step n={2} done={sent} title={shareable ? 'Gemini 로 보내기' : '프롬프트 복사하고 Gemini 열기'}>
+        <Step n={2} done={sent} title={files.length > 0 ? 'Gemini 로 보내기' : '프롬프트 복사하고 Gemini 열기'}>
           <p className="mt-0.5 text-[13px] leading-[18px] text-ink-3">
-            {shareable
-              ? '공유 창에서 Gemini 를 고르고, 입력 칸에 복사해 둔 프롬프트를 붙여 넣어 보내요.'
+            {copyable
+              ? '사진과 프롬프트를 함께 복사하고 Gemini 를 열어요. Gemini 입력 칸을 길게 눌러 붙여 넣고 보내요.'
               : `Gemini 에서 사진을 첨부하고, 복사한 프롬프트를 붙여 넣어 보내요. 등록한 소모품 ${items.length}개가 들어가요.`}
           </p>
-          <div className="mt-2.5 flex gap-2">
-            <Button variant={sent ? 'secondary' : 'primary'} className="flex-1" onClick={shareable ? shareToGemini : openGemini}>
-              {shareable ? <Send size={17} /> : <Copy size={17} />}
-              {shareable ? 'Gemini 로 보내기' : copied ? '다시 복사하고 열기' : '복사하고 Gemini 열기'}
+          {copyable ? (
+            <Button variant={sent ? 'secondary' : 'primary'} block className="mt-2.5" disabled={!pngs} onClick={copyAllAndOpen}>
+              {pngs ? <Copy size={17} /> : <LoaderCircle size={17} className="animate-spin" />}
+              {pngs ? '사진과 프롬프트 복사하고 Gemini 열기' : '사진 준비 중'}
             </Button>
-          </div>
-          {shareable && (
-            <p className="mt-2 text-[13px] leading-[18px] text-ink-3">
-              공유 창에 Gemini 가 없으면 앱 줄 맨 끝 "더 보기"에서 찾아 보거나,{' '}
-              <button type="button" onClick={openGemini} className="font-semibold text-ink-2 underline underline-offset-2">
-                프롬프트 복사하고 Gemini 열기
-              </button>
-              를 눌러 Gemini 에서 사진을 첨부해요.
-            </p>
+          ) : (
+            <Button variant={sent ? 'secondary' : 'primary'} block className="mt-2.5" onClick={openGemini}>
+              <Copy size={17} />
+              {copied ? '다시 복사하고 열기' : '복사하고 Gemini 열기'}
+            </Button>
+          )}
+          {files.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px] leading-[18px]">
+              {shareable && (
+                <button type="button" onClick={shareToGemini} className="inline-flex items-center gap-1 font-semibold text-ink-2 underline underline-offset-2">
+                  <Send size={13} />
+                  공유 창으로 보내기
+                </button>
+              )}
+              {copyable && (
+                <button type="button" onClick={openGemini} className="font-semibold text-ink-2 underline underline-offset-2">
+                  프롬프트만 복사하고 Gemini 열기
+                </button>
+              )}
+            </div>
           )}
           {showPrompt && (
             <textarea

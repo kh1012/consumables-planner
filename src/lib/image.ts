@@ -103,3 +103,23 @@ export async function prepareImages(files: File[]): Promise<ImagePayload[]> {
   if (total > MAX_TOTAL_BASE64) throw new Error('사진이 너무 커요. 장 수를 줄여 다시 시도해 주세요.')
   return images
 }
+
+/** 클립보드에 넣을 PNG. PNG 는 그대로, 나머지는 가로 최대 1600 으로 줄여 PNG 로 바꾼다(Safari 클립보드는 PNG 만 확실히 받는다) */
+export async function toPngBlob(file: File, maxWidth = 1600): Promise<Blob> {
+  if (file.type === 'image/png') return file
+  const image = await loadImage(file)
+  try {
+    const scale = Math.min(1, maxWidth / image.width, MAX_HEIGHT / image.height)
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(image.width * scale))
+    canvas.height = Math.max(1, Math.round(image.height * scale))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('사진을 바꾸지 못했어요')
+    ctx.drawImage(image.source, 0, 0, canvas.width, canvas.height)
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+    if (!blob) throw new Error('사진을 바꾸지 못했어요')
+    return blob
+  } finally {
+    image.close()
+  }
+}
