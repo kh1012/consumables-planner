@@ -1,4 +1,4 @@
-import { ChevronDown, CircleAlert, LoaderCircle, Plus, Settings, X } from 'lucide-react'
+import { ChevronDown, CircleAlert, KeyRound, LoaderCircle, Plus, Settings, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { newId } from '../lib/id'
 import { prepareImage } from '../lib/image'
@@ -29,6 +29,8 @@ export interface ImportSheetProps {
   model: string
   onApply: (matches: StockMatch[]) => void
   onOpenSettings: () => void
+  /** 키가 틀렸을 때 새 키를 넣는 시트를 연다 */
+  onFixKey: () => void
   onClose: () => void
 }
 
@@ -41,7 +43,7 @@ function useObjectUrl(file: File | null): string | null {
 }
 
 /** 주문 내역 캡처를 Gemini 로 읽고, 결과를 고친 뒤 여분 재고에 더한다 */
-export function ImportSheet({ open, file, items, apiKey, model, onApply, onOpenSettings, onClose }: ImportSheetProps) {
+export function ImportSheet({ open, file, items, apiKey, model, onApply, onOpenSettings, onFixKey, onClose }: ImportSheetProps) {
   const [phase, setPhase] = useState<Phase>({ step: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const previewUrl = useObjectUrl(file)
@@ -121,6 +123,14 @@ export function ImportSheet({ open, file, items, apiKey, model, onApply, onOpenS
         재고 반영{rows.length > 0 ? ` (${rows.length}개 품목)` : ''}
       </Button>
     )
+  } else if (phase.kind === 'auth') {
+    // 같은 키로 다시 해도 같은 오류라 새 키 넣기만 둔다
+    footer = (
+      <Button size="lg" block onClick={onFixKey}>
+        <KeyRound size={18} />
+        API Key 다시 넣기
+      </Button>
+    )
   } else {
     footer = (
       <div className="flex flex-col gap-2">
@@ -134,7 +144,7 @@ export function ImportSheet({ open, file, items, apiKey, model, onApply, onOpenS
         >
           다시 시도
         </Button>
-        {(phase.kind === 'auth' || phase.kind === 'model') && (
+        {phase.kind === 'model' && (
           <Button size="lg" block variant="secondary" onClick={onOpenSettings}>
             <Settings size={18} />
             설정 열기

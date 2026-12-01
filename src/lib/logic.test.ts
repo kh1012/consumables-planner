@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { buildPrompt, GeminiError, parseGeminiResponse } from '../services/gemini'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { buildPrompt, GeminiError, parseGeminiResponse, verifyApiKey } from '../services/gemini'
+import { normalizeApiKey } from './apiKey'
 import type { ConsumableItem } from '../types'
 import { buildBackup, parseBackup } from './backup'
 import { coupangSearchUrl } from './coupang'
@@ -180,5 +181,40 @@ describe('기타', () => {
     expect(withObjectParticle('칫솔모')).toBe('칫솔모를')
     expect(withObjectParticle('필터 6입')).toBe('필터 6입을')
     expect(withObjectParticle('Brita')).toBe('Brita을(를)')
+  })
+})
+
+describe('API Key', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const stubFetch = (status: number, body: unknown) => {
+    vi.stubGlobal('window', globalThis)
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(body), { status }))
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  it('붙여 넣은 키의 공백과 줄바꿈을 뺀다', () => {
+    expect(normalizeApiKey('  AIza abc\n123 ')).toBe('AIzaabc123')
+  })
+
+  it('맞는 키면 모델 정보를 header 로 한 번 읽고 끝난다', async () => {
+    const fetchMock = stubFetch(200, { name: 'models/gemini-2.5-flash' })
+    await expect(verifyApiKey('AIzaGood', 'gemini-2.5-flash')).resolves.toBeUndefined()
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash')
+    expect(url).not.toContain('AIza')
+    expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe('AIzaGood')
+  })
+
+  it('틀린 키는 auth, 한도 초과는 quota', async () => {
+    stubFetch(400, { error: { code: 400, message: 'API key not valid. Please pass a valid API key.' } })
+    await expect(verifyApiKey('AIzaBad')).rejects.toMatchObject({ kind: 'auth' })
+    stubFetch(400, { error: { code: 400, message: 'API key expired. Please renew the API key.' } })
+    await expect(verifyApiKey('AIzaOld')).rejects.toMatchObject({ kind: 'auth' })
+    stubFetch(429, { error: { code: 429, message: 'Resource exhausted' } })
+    await expect(verifyApiKey('AIzaBusy')).rejects.toMatchObject({ kind: 'quota' })
   })
 })

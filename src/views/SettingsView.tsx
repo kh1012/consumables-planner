@@ -1,13 +1,15 @@
-import { ChevronRight, Download, Eye, EyeOff, KeyRound, Share, SquarePlus, Trash2, Upload } from 'lucide-react'
+import { ChevronRight, Download, KeyRound, LoaderCircle, Share, SquarePlus, Trash2, Upload } from 'lucide-react'
 import { type ReactNode, useRef, useState } from 'react'
+import { ApiKeyInput } from '../components/ApiKeyInput'
 import { Button } from '../components/Button'
 import { ConfirmSheet } from '../components/ConfirmSheet'
 import { PageHeader } from '../components/PageHeader'
 import { useToast } from '../components/toast-context'
+import { useApiKeyEntry } from '../hooks/useApiKeyEntry'
 import { useApiKey, useGeminiModel } from '../hooks/useSettings'
 import { parseBackup, saveBackup } from '../lib/backup'
 import { isStandalone } from '../lib/standalone'
-import { DEFAULT_GEMINI_MODEL } from '../services/gemini'
+import { DEFAULT_GEMINI_MODEL, GEMINI_KEY_URL } from '../services/gemini'
 import type { ConsumableItem } from '../types'
 
 export interface SettingsViewProps {
@@ -30,10 +32,8 @@ function maskKey(key: string): string {
 
 export function SettingsView({ items, today, onRestore, onClearAll }: SettingsViewProps) {
   const toast = useToast()
-  const [apiKey, setApiKey, removeApiKey] = useApiKey()
+  const [apiKey, , removeApiKey] = useApiKey()
   const [model, setModel, resetModel] = useGeminiModel()
-  const [keyDraft, setKeyDraft] = useState('')
-  const [reveal, setReveal] = useState(false)
   const [modelDraft, setModelDraft] = useState(model)
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -45,18 +45,9 @@ export function SettingsView({ items, today, onRestore, onClearAll }: SettingsVi
     setConfirmOpen(true)
   }
 
-  const saveKey = () => {
-    const value = keyDraft.trim()
-    if (!value) return
-    try {
-      setApiKey(value)
-      setKeyDraft('')
-      setReveal(false)
-      toast({ message: 'API Key 를 저장했어요' })
-    } catch {
-      toast({ message: '저장하지 못했어요. 브라우저 저장 공간을 확인해 주세요.', tone: 'error' })
-    }
-  }
+  const keyEntry = useApiKeyEntry((result) => {
+    toast({ message: result === 'verified' ? 'API Key 를 확인하고 저장했어요' : 'API Key 를 저장했어요. 확인은 다음 분석 때 해요.' })
+  })
 
   const commitModel = () => {
     const value = modelDraft.trim()
@@ -114,9 +105,9 @@ export function SettingsView({ items, today, onRestore, onClearAll }: SettingsVi
           title="Gemini API Key"
           footer={
             <>
-              키는 이 기기의 브라우저 저장소에만 두고, 주문내역 캡처를 분석할 때 Google Gemini API 로만 보내요.{' '}
+              키는 이 기기의 브라우저 저장소에만 두고, 주문내역 캡처를 분석할 때 Google Gemini API 로만 보내요. 저장할 때 키가 맞는지 한 번 확인해요.{' '}
               <a
-                href="https://aistudio.google.com/apikey"
+                href={GEMINI_KEY_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="font-semibold text-ink-2 underline underline-offset-2"
@@ -136,35 +127,28 @@ export function SettingsView({ items, today, onRestore, onClearAll }: SettingsVi
             </span>
           </div>
           <div className="border-t border-line px-4 py-3">
-            <div className="relative">
-              <input
-                type={reveal ? 'text' : 'password'}
-                value={keyDraft}
-                onChange={(event) => setKeyDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') saveKey()
-                }}
-                placeholder={apiKey ? '새 키로 바꾸기' : 'AIza 로 시작하는 키 붙여넣기'}
-                autoComplete="off"
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-                enterKeyHint="done"
-                aria-label="Gemini API Key"
-                className="field pr-11"
-              />
-              <button
-                type="button"
-                aria-label={reveal ? '키 가리기' : '키 보기'}
-                onClick={() => setReveal((v) => !v)}
-                className="absolute top-1/2 right-1 grid size-9 -translate-y-1/2 place-items-center rounded-lg text-ink-3"
-              >
-                {reveal ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
-            </div>
+            <ApiKeyInput
+              value={keyEntry.draft}
+              onChange={keyEntry.setDraft}
+              onSubmit={() => void keyEntry.submit()}
+              error={keyEntry.error}
+              disabled={keyEntry.checking}
+              placeholder={apiKey ? '새 키로 바꾸기' : 'AIza 로 시작하는 키'}
+            />
             <div className="mt-2.5 flex gap-2">
-              <Button className="flex-1" onClick={saveKey} disabled={!keyDraft.trim()}>
-                저장
+              <Button
+                className="flex-1"
+                onClick={() => void keyEntry.submit()}
+                disabled={!keyEntry.draft.trim() || keyEntry.checking}
+              >
+                {keyEntry.checking ? (
+                  <>
+                    <LoaderCircle size={18} className="animate-spin" />
+                    키 확인 중
+                  </>
+                ) : (
+                  '저장'
+                )}
               </Button>
               {apiKey && (
                 <Button variant="danger-soft" onClick={() => ask({ type: 'deleteKey' })}>

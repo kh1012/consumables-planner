@@ -2,6 +2,8 @@
 import type { ConsumableItem, StockMatch } from '../types'
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash'
+/** Google AI Studio 의 API Key 발급 화면 */
+export const GEMINI_KEY_URL = 'https://aistudio.google.com/apikey'
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models'
 const TIMEOUT_MS = 90_000
 
@@ -111,6 +113,41 @@ export async function extractPurchases(input: ExtractInput): Promise<StockMatch[
   }
 }
 
+const VERIFY_TIMEOUT_MS = 15_000
+
+/**
+ * 모델 정보를 한 번 읽어 키가 맞는지 본다. 생성 요청이 아니라 토큰을 쓰지 않는다.
+ * 키가 틀리면 kind 'auth' 인 GeminiError 를 던진다.
+ */
+export async function verifyApiKey(apiKey: string, model?: string, signal?: AbortSignal): Promise<void> {
+  const modelName = (model ?? '').trim() || DEFAULT_GEMINI_MODEL
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = window.setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, VERIFY_TIMEOUT_MS)
+  const onAbort = () => controller.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
+  try {
+    let response: Response
+    try {
+      response = await fetch(`${ENDPOINT}/${encodeURIComponent(modelName)}`, {
+        headers: { 'x-goog-api-key': apiKey.trim() },
+        signal: controller.signal,
+      })
+    } catch (error) {
+      if (timedOut) throw new GeminiError('timeout', '키를 확인하는 응답이 너무 늦어요.')
+      if (error instanceof DOMException && error.name === 'AbortError') throw error
+      throw new GeminiError('network', '네트워크에 연결할 수 없어요.')
+    }
+    if (!response.ok) throw await toHttpError(response, modelName)
+  } finally {
+    window.clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
+}
+
 async function toHttpError(response: Response, model: string): Promise<GeminiError> {
   let message = ''
   try {
@@ -120,11 +157,11 @@ async function toHttpError(response: Response, model: string): Promise<GeminiErr
     // 본문 없음
   }
   const { status } = response
-  if (/api key not valid|api_key_invalid|invalid api key/i.test(message)) {
-    return new GeminiError('auth', 'API Key 가 올바르지 않아요. 설정에서 키를 확인해 주세요.')
+  if (/api key not valid|api key expired|api_key_invalid|invalid api key/i.test(message)) {
+    return new GeminiError('auth', 'API Key 가 올바르지 않아요. 키를 다시 확인해 주세요.')
   }
   if (status === 401 || status === 403) {
-    return new GeminiError('auth', 'API Key 로 이 모델을 쓸 권한이 없어요. 설정에서 키를 확인해 주세요.')
+    return new GeminiError('auth', '이 API Key 로는 Gemini 를 쓸 수 없어요. 키를 다시 확인해 주세요.')
   }
   if (status === 404) {
     return new GeminiError('model', `모델 "${model}" 을 찾을 수 없어요. 설정에서 모델 이름을 확인해 주세요.`)

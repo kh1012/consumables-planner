@@ -1,6 +1,6 @@
-import { KeyRound } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
+import { ApiKeySheet } from './components/ApiKeySheet'
 import { ConfirmSheet } from './components/ConfirmSheet'
 import { ImportSheet } from './components/ImportSheet'
 import { ItemFormSheet } from './components/ItemFormSheet'
@@ -28,6 +28,12 @@ interface FormState {
   preset: ItemPreset | null
 }
 
+interface KeySheetState {
+  open: boolean
+  session: number
+  mode: 'first' | 'retry'
+}
+
 interface ImportState {
   open: boolean
   session: number
@@ -46,7 +52,7 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
   const [form, setForm] = useState<FormState>({ open: false, session: 0, editId: null, preset: null })
   const [replaceSheet, setReplaceSheet] = useState<{ open: boolean; id: string | null }>({ open: false, id: null })
   const [deleteSheet, setDeleteSheet] = useState(false)
-  const [needKeyOpen, setNeedKeyOpen] = useState(false)
+  const [keySheet, setKeySheet] = useState<KeySheetState>({ open: false, session: 0, mode: 'first' })
   const [importState, setImportState] = useState<ImportState>({ open: false, session: 0, file: null })
   const imageInputRef = useRef<HTMLInputElement>(null)
 
@@ -159,10 +165,20 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
       return
     }
     if (!apiKey.trim()) {
-      setNeedKeyOpen(true)
+      setKeySheet((prev) => ({ open: true, session: prev.session + 1, mode: 'first' }))
       return
     }
     imageInputRef.current?.click()
+  }
+
+  const closeKeySheet = () => setKeySheet((prev) => ({ ...prev, open: false }))
+
+  const onKeySaved = () => {
+    if (keySheet.mode !== 'retry') return
+    // 키를 바꿨으면 같은 캡처로 바로 다시 분석한다
+    closeKeySheet()
+    setImportState((prev) => ({ open: Boolean(prev.file), session: prev.session + 1, file: prev.file }))
+    toast({ message: 'API Key 를 저장했어요' })
   }
 
   const applyImport = (matches: StockMatch[]) => {
@@ -256,17 +272,23 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
         confirmLabel="교체 완료"
       />
 
-      <ConfirmSheet
-        open={needKeyOpen}
-        onClose={() => setNeedKeyOpen(false)}
-        onConfirm={() => {
-          setNeedKeyOpen(false)
-          changeTab('settings')
-        }}
-        icon={<KeyRound size={22} />}
-        title="Gemini API Key 가 필요해요"
-        message="주문내역 캡처를 읽으려면 설정에서 내 Gemini API Key 를 먼저 넣어 주세요."
-        confirmLabel="설정으로 이동"
+      <ApiKeySheet
+        key={keySheet.session}
+        open={keySheet.open}
+        mode={keySheet.mode}
+        onClose={closeKeySheet}
+        onSaved={onKeySaved}
+        next={
+          keySheet.mode === 'first'
+            ? {
+                label: '주문내역 캡처 고르기',
+                onClick: () => {
+                  closeKeySheet()
+                  imageInputRef.current?.click()
+                },
+              }
+            : undefined
+        }
       />
 
       <ImportSheet
@@ -280,6 +302,10 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
         onOpenSettings={() => {
           setImportState((prev) => ({ ...prev, open: false }))
           changeTab('settings')
+        }}
+        onFixKey={() => {
+          setImportState((prev) => ({ ...prev, open: false }))
+          setKeySheet((prev) => ({ open: true, session: prev.session + 1, mode: 'retry' }))
         }}
         onClose={() => setImportState((prev) => ({ ...prev, open: false }))}
       />
