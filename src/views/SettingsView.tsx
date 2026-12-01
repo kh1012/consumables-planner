@@ -25,6 +25,14 @@ type Confirm =
   | { type: 'restore'; items: ConsumableItem[] }
   | null
 
+/** 빌드 시각을 이 기기 시간대로 "12월 1일 14:05" 처럼 */
+function formatBuiltAt(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+  return `${date.getMonth() + 1}월 ${date.getDate()}일 ${time}`
+}
+
 function maskKey(key: string): string {
   if (key.length <= 10) return '•'.repeat(key.length)
   return `${key.slice(0, 4)}••••${key.slice(-4)}`
@@ -238,7 +246,12 @@ export function SettingsView({ items, today, onRestore, onClearAll }: SettingsVi
         <Group title="정보" footer="모든 데이터는 이 기기에만 저장돼요. 서버로 보내지 않아요.">
           <div className="flex items-center gap-3 px-4 py-3">
             <span className="flex-1 text-[16px]">버전</span>
-            <span className="text-[15px] text-ink-3 tabular-nums">{__APP_VERSION__}</span>
+            <span className="text-right text-[15px] text-ink-3 tabular-nums">
+              {__APP_VERSION__}
+              <span className="block text-[12px] leading-4">
+                {__APP_COMMIT__} · {formatBuiltAt(__APP_BUILT_AT__)} 빌드
+              </span>
+            </span>
           </div>
         </Group>
       </div>

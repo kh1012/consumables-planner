@@ -65,7 +65,16 @@ npm run deploy
 
 시험을 돌리고 `BASE_PATH=/consumables-planner/` 로 빌드한 다음 `dist` 를 `gh-pages` 브랜치에 올린다. GitHub Pages 가 이 브랜치 루트를 내보낸다.
 
+커밋하지 않은 변경이 있으면 배포하지 않는다. 설정 화면 맨 아래에 버전과 함께 커밋 앞 7자리와 빌드 시각이 나오는데, 이 값이 실제로 올라간 코드와 어긋나지 않게 하려는 것이다. 기능을 내보낼 때는 `npm version <새 버전> --no-git-tag-version` 으로 `package.json` 버전도 올린다.
+
 push 할 때마다 자동으로 배포하고 싶으면 `docs/github-pages-workflow.yml` 을 `.github/workflows/deploy.yml` 로 옮기고 Pages 원본을 GitHub Actions 로 바꾸면 된다. 이 파일을 push 하려면 gh 토큰에 `workflow` 권한이 있어야 한다(`gh auth refresh -h github.com -s workflow`).
+
+## 바뀐 것
+
+- 0.4.0 주문내역 사진 여러 장(최대 10장)을 한 번에 입고, 모델이 붐비면 다시 보내고 다른 모델로 넘어감, 설정에 커밋과 빌드 시각 표시
+- 0.3.0 기본 모델을 `gemini-flash-latest` 로 바꿈, 모델 오류 때 Google 오류 글과 다른 모델로 다시 분석
+- 0.2.0 API Key 를 앱 화면에서 넣고 저장 전에 확인, 키 오류면 그 자리에서 다시 넣기
+- 0.1.0 첫 버전
 
 ## 자료 형식
 
