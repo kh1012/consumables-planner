@@ -1,9 +1,9 @@
-import { ChevronDown, CircleAlert, KeyRound, LoaderCircle, Plus, Settings, X } from 'lucide-react'
+import { ChevronDown, CircleAlert, KeyRound, LoaderCircle, Plus, RefreshCw, Settings, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { newId } from '../lib/id'
 import { prepareImage } from '../lib/image'
 import { MAX_SPARE } from '../lib/items'
-import { extractPurchases, GeminiError, type GeminiErrorKind } from '../services/gemini'
+import { DEFAULT_GEMINI_MODEL, extractPurchases, GeminiError, type GeminiErrorKind } from '../services/gemini'
 import type { ConsumableItem, StockMatch } from '../types'
 import { Button } from './Button'
 import { Sheet } from './Sheet'
@@ -19,7 +19,7 @@ interface Row {
 type Phase =
   | { step: 'loading' }
   | { step: 'review'; rows: Row[] }
-  | { step: 'error'; message: string; kind?: GeminiErrorKind }
+  | { step: 'error'; message: string; kind?: GeminiErrorKind; detail?: string; suggestedModel?: string }
 
 export interface ImportSheetProps {
   open: boolean
@@ -31,6 +31,8 @@ export interface ImportSheetProps {
   onOpenSettings: () => void
   /** 키가 틀렸을 때 새 키를 넣는 시트를 연다 */
   onFixKey: () => void
+  /** 모델 오류일 때 다른 모델로 바꾼다 */
+  onChangeModel: (model: string) => void
   onClose: () => void
 }
 
@@ -43,7 +45,18 @@ function useObjectUrl(file: File | null): string | null {
 }
 
 /** 주문 내역 캡처를 Gemini 로 읽고, 결과를 고친 뒤 여분 재고에 더한다 */
-export function ImportSheet({ open, file, items, apiKey, model, onApply, onOpenSettings, onFixKey, onClose }: ImportSheetProps) {
+export function ImportSheet({
+  open,
+  file,
+  items,
+  apiKey,
+  model,
+  onApply,
+  onOpenSettings,
+  onFixKey,
+  onChangeModel,
+  onClose,
+}: ImportSheetProps) {
   const [phase, setPhase] = useState<Phase>({ step: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const previewUrl = useObjectUrl(file)
@@ -85,6 +98,8 @@ export function ImportSheet({ open, file, items, apiKey, model, onApply, onOpenS
           step: 'error',
           message: error instanceof Error ? error.message : '알 수 없는 오류가 났어요.',
           kind: error instanceof GeminiError ? error.kind : undefined,
+          detail: error instanceof GeminiError ? error.detail : undefined,
+          suggestedModel: error instanceof GeminiError ? error.suggestedModel : undefined,
         })
       }
     })()
@@ -131,26 +146,43 @@ export function ImportSheet({ open, file, items, apiKey, model, onApply, onOpenS
         API Key 다시 넣기
       </Button>
     )
-  } else {
+  } else if (phase.kind === 'model') {
+    // Google 이 알려 준 모델, 없으면 기본 모델로 바꿔 같은 캡처를 다시 분석한다
+    const fallback = phase.suggestedModel ?? DEFAULT_GEMINI_MODEL
     footer = (
       <div className="flex flex-col gap-2">
-        <Button
-          size="lg"
-          block
-          onClick={() => {
-            setPhase({ step: 'loading' })
-            setAttempt((n) => n + 1)
-          }}
-        >
-          다시 시도
-        </Button>
-        {phase.kind === 'model' && (
-          <Button size="lg" block variant="secondary" onClick={onOpenSettings}>
-            <Settings size={18} />
-            설정 열기
+        {fallback !== model.trim() && (
+          <Button
+            size="lg"
+            block
+            onClick={() => {
+              onChangeModel(fallback)
+              setPhase({ step: 'loading' })
+              setAttempt((n) => n + 1)
+            }}
+          >
+            <RefreshCw size={18} />
+            {fallback} 로 다시 분석
           </Button>
         )}
+        <Button size="lg" block variant={fallback !== model.trim() ? 'secondary' : 'primary'} onClick={onOpenSettings}>
+          <Settings size={18} />
+          설정에서 모델 바꾸기
+        </Button>
       </div>
+    )
+  } else {
+    footer = (
+      <Button
+        size="lg"
+        block
+        onClick={() => {
+          setPhase({ step: 'loading' })
+          setAttempt((n) => n + 1)
+        }}
+      >
+        다시 시도
+      </Button>
     )
   }
 
@@ -184,6 +216,11 @@ export function ImportSheet({ open, file, items, apiKey, model, onApply, onOpenS
           </div>
           <p className="mt-4 text-[17px] font-semibold">분석하지 못했어요</p>
           <p className="mt-1 max-w-[300px] text-[15px] leading-[22px] text-ink-2">{phase.message}</p>
+          {phase.detail && (
+            <p className="mt-3 w-full rounded-xl bg-fill px-3 py-2.5 text-left text-[12px] leading-[17px] [overflow-wrap:anywhere] text-ink-3">
+              Google 응답: {phase.detail}
+            </p>
+          )}
         </div>
       )}
 

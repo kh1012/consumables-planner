@@ -24,6 +24,8 @@
 
 키는 이 기기의 LocalStorage 에만 저장되고, 분석할 때 브라우저에서 Google 로 바로 간다. 중간에 거치는 서버는 없다. 그래도 AI Studio 에서 키 사용 범위를 Generative Language API 로 묶어 두는 편이 안전하다.
 
+모델은 기본으로 `gemini-flash-latest` 를 쓴다. Google 이 늘 최신 Flash 모델로 연결해 주는 이름이다. 처음에는 `gemini-2.5-flash` 로 고정했는데, 새로 만든 키에서는 모델 목록에는 나오면서도 분석 요청은 404 로 막혔다. 고정 이름은 이렇게 갑자기 막힐 수 있어서 바꿨다. 분석하다 모델 오류가 나면 Google 이 보낸 오류 글을 그대로 보여 주고, Google 이 다른 모델을 알려 주면 그 모델로 바로 다시 분석할 수 있다. 원하는 모델이 있으면 설정에서 이름을 넣으면 된다.
+
 주소 뒤에 `?apiKey=...` 를 붙여 열어도 키가 저장되고 주소에서는 바로 지워진다. 다만 이렇게 하면 키가 방문 기록이나 서버 접속 기록에 남을 수 있어서 권하지 않는다.
 
 ## 아이폰에서 쓰기
@@ -80,7 +82,7 @@ interface ConsumableItem {
 다른 키도 두 개 쓴다.
 
 - `consumables_api_key` 에는 Gemini API Key 가 들어간다
-- `consumables_gemini_model` 에는 모델 이름이 들어간다. 없으면 `gemini-2.5-flash` 를 쓰고, 이 모델이 종료되면 설정에서 새 이름을 넣으면 된다
+- `consumables_gemini_model` 에는 모델 이름이 들어간다. 비어 있으면 `gemini-flash-latest` 를 쓴다
 
 백업 파일은 `{ app: "consumables-planner", version: 1, exportedAt, items }` 형식이다. API Key 는 백업에 넣지 않는다.
 

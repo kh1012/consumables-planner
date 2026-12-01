@@ -1,7 +1,11 @@
 // Google Gemini API 를 fetch 로 직접 부른다(BYOK: 사용자가 넣은 키를 브라우저에서 바로 보낸다)
 import type { ConsumableItem, StockMatch } from '../types'
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash'
+/**
+ * 기본 모델. 이름이 고정된 모델은 종료되거나 새 키에 막히는 일이 있어서(2026-12 gemini-2.5-flash 가 새 키에 404),
+ * Google 이 늘 최신 Flash 로 돌려 주는 별칭을 쓴다.
+ */
+export const DEFAULT_GEMINI_MODEL = 'gemini-flash-latest'
 /** Google AI Studio 의 API Key 발급 화면 */
 export const GEMINI_KEY_URL = 'https://aistudio.google.com/apikey'
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models'
@@ -9,12 +13,23 @@ const TIMEOUT_MS = 90_000
 
 export type GeminiErrorKind = 'auth' | 'quota' | 'model' | 'network' | 'timeout' | 'blocked' | 'parse' | 'server' | 'unknown'
 
+export interface GeminiErrorExtra {
+  /** Google 이 보낸 오류 글 원문 */
+  detail?: string
+  /** 모델 오류일 때 Google 이 바꾸라고 알려 준 모델 이름 */
+  suggestedModel?: string
+}
+
 export class GeminiError extends Error {
   kind: GeminiErrorKind
-  constructor(kind: GeminiErrorKind, message: string) {
+  detail?: string
+  suggestedModel?: string
+  constructor(kind: GeminiErrorKind, message: string, extra: GeminiErrorExtra = {}) {
     super(message)
     this.name = 'GeminiError'
     this.kind = kind
+    this.detail = extra.detail
+    this.suggestedModel = extra.suggestedModel
   }
 }
 
@@ -71,8 +86,8 @@ export function buildRequestBody(input: Pick<ExtractInput, 'image' | 'items'>) {
         parts: [{ inlineData: { mimeType: input.image.mimeType, data: input.image.base64 } }, { text: buildPrompt(input.items) }],
       },
     ],
+    // temperature 는 기본값 그대로 둔다(Gemini 3 은 1.0 아래로 낮추면 답이 반복되거나 나빠질 수 있다고 안내함)
     generationConfig: {
-      temperature: 0,
       responseMimeType: 'application/json',
       responseSchema: RESPONSE_SCHEMA,
     },
@@ -157,22 +172,27 @@ async function toHttpError(response: Response, model: string): Promise<GeminiErr
     // 본문 없음
   }
   const { status } = response
+  const extra: GeminiErrorExtra = { detail: message || undefined }
   if (/api key not valid|api key expired|api_key_invalid|invalid api key/i.test(message)) {
-    return new GeminiError('auth', 'API Key 가 올바르지 않아요. 키를 다시 확인해 주세요.')
+    return new GeminiError('auth', 'API Key 가 올바르지 않아요. 키를 다시 확인해 주세요.', extra)
   }
   if (status === 401 || status === 403) {
-    return new GeminiError('auth', '이 API Key 로는 Gemini 를 쓸 수 없어요. 키를 다시 확인해 주세요.')
+    return new GeminiError('auth', '이 API Key 로는 Gemini 를 쓸 수 없어요. 키를 다시 확인해 주세요.', extra)
   }
   if (status === 404) {
-    return new GeminiError('model', `모델 "${model}" 을 찾을 수 없어요. 설정에서 모델 이름을 확인해 주세요.`)
+    const suggestedModel = /\buse\s+(?:models\/)?(gemini-[\w.-]*[a-z0-9])/i.exec(message)?.[1]
+    const text = /no longer available/i.test(message)
+      ? `"${model}" 은 새로 만든 키로는 더 이상 쓸 수 없는 모델이에요.`
+      : `모델 "${model}" 을 쓸 수 없어요. 모델 이름을 확인해 주세요.`
+    return new GeminiError('model', text, { ...extra, suggestedModel })
   }
   if (status === 429) {
-    return new GeminiError('quota', '요청 한도를 넘었어요. 잠시 뒤 다시 시도해 주세요.')
+    return new GeminiError('quota', '요청 한도를 넘었어요. 잠시 뒤 다시 시도해 주세요.', extra)
   }
   if (status >= 500) {
-    return new GeminiError('server', 'Gemini 서버가 응답하지 않아요. 잠시 뒤 다시 시도해 주세요.')
+    return new GeminiError('server', 'Gemini 서버가 응답하지 않아요. 잠시 뒤 다시 시도해 주세요.', extra)
   }
-  return new GeminiError('unknown', message ? `요청이 실패했어요: ${message}` : `요청이 실패했어요 (HTTP ${status})`)
+  return new GeminiError('unknown', `요청이 실패했어요 (HTTP ${status})`, extra)
 }
 
 interface GeminiPart {

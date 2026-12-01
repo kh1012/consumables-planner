@@ -10,6 +10,7 @@ import { useConsumables } from './hooks/useConsumables'
 import { useApiKey, useGeminiModel } from './hooks/useSettings'
 import { useToday } from './hooks/useToday'
 import { formatMonthDay } from './lib/date'
+import { DEFAULT_GEMINI_MODEL } from './services/gemini'
 import { withObjectParticle } from './lib/josa'
 import type { ItemPreset } from './lib/presets'
 import { needsPurchase } from './lib/schedule'
@@ -46,7 +47,7 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
   const store = useConsumables()
   const { items } = store
   const [apiKey] = useApiKey()
-  const [model] = useGeminiModel()
+  const [model, setModel, resetModel] = useGeminiModel()
 
   const [tab, setTab] = useState<TabId>('home')
   const [form, setForm] = useState<FormState>({ open: false, session: 0, editId: null, preset: null })
@@ -302,6 +303,11 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
         onOpenSettings={() => {
           setImportState((prev) => ({ ...prev, open: false }))
           changeTab('settings')
+        }}
+        onChangeModel={(next) => {
+          if (next === DEFAULT_GEMINI_MODEL) resetModel()
+          else setModel(next)
+          toast({ message: `모델을 ${next} 로 바꿨어요` })
         }}
         onFixKey={() => {
           setImportState((prev) => ({ ...prev, open: false }))

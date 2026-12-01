@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildPrompt, GeminiError, parseGeminiResponse, verifyApiKey } from '../services/gemini'
+import { buildPrompt, buildRequestBody, DEFAULT_GEMINI_MODEL, GeminiError, parseGeminiResponse, verifyApiKey } from '../services/gemini'
 import { normalizeApiKey } from './apiKey'
 import type { ConsumableItem } from '../types'
 import { buildBackup, parseBackup } from './backup'
@@ -216,5 +216,25 @@ describe('API Key', () => {
     await expect(verifyApiKey('AIzaOld')).rejects.toMatchObject({ kind: 'auth' })
     stubFetch(429, { error: { code: 429, message: 'Resource exhausted' } })
     await expect(verifyApiKey('AIzaBusy')).rejects.toMatchObject({ kind: 'quota' })
+  })
+
+  it('새 키에 막힌 모델은 model 오류와 Google 이 알려 준 모델', async () => {
+    const message =
+      'This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.6-flash.'
+    stubFetch(404, { error: { code: 404, message, status: 'NOT_FOUND' } })
+    const error = await verifyApiKey('AIzaGood', 'gemini-2.5-flash').catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(GeminiError)
+    expect(error).toMatchObject({ kind: 'model', suggestedModel: 'gemini-3.6-flash', detail: message })
+    stubFetch(404, { error: { code: 404, message: 'models/foo is not found for API version v1beta. Use the Interactions API.' } })
+    await expect(verifyApiKey('AIzaGood', 'foo')).rejects.toMatchObject({ kind: 'model', suggestedModel: undefined })
+  })
+})
+
+describe('Gemini 요청', () => {
+  it('기본 모델은 최신 Flash 별칭, temperature 는 보내지 않는다', () => {
+    expect(DEFAULT_GEMINI_MODEL).toBe('gemini-flash-latest')
+    const body = buildRequestBody({ image: { base64: 'AA', mimeType: 'image/png' }, items: [{ id: 'a', name: '칫솔모' }] })
+    expect(body.generationConfig).not.toHaveProperty('temperature')
+    expect(body.generationConfig.responseMimeType).toBe('application/json')
   })
 })
