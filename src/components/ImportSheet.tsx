@@ -1,4 +1,4 @@
-import { ChevronDown, CircleAlert, ClipboardPaste, KeyRound, LoaderCircle, Plus, RefreshCw, Settings, X } from 'lucide-react'
+import { ChevronDown, CircleAlert, KeyRound, LoaderCircle, Plus, RefreshCw, Settings, X } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { newId } from '../lib/id'
 import { prepareImages } from '../lib/image'
@@ -23,9 +23,8 @@ type Phase =
 
 export interface ImportSheetProps {
   open: boolean
-  /** 올린 주문내역 캡처. 비어 있고 initialMatches 가 있으면 Gemini 앱 결과를 바로 확인한다 */
+  /** 올린 주문내역 캡처(한 장 이상) */
   files: File[]
-  initialMatches?: StockMatch[]
   items: ConsumableItem[]
   apiKey: string
   model: string
@@ -100,7 +99,6 @@ function ThumbStack({ urls, className, children }: { urls: string[]; className: 
 export function ImportSheet({
   open,
   files,
-  initialMatches,
   items,
   apiKey,
   model,
@@ -110,9 +108,7 @@ export function ImportSheet({
   onChangeModel,
   onClose,
 }: ImportSheetProps) {
-  const [phase, setPhase] = useState<Phase>(() =>
-    initialMatches ? { step: 'review', rows: toRows(initialMatches) } : { step: 'loading' },
-  )
+  const [phase, setPhase] = useState<Phase>({ step: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const previewUrls = useObjectUrls(files)
   const count = files.length
@@ -179,14 +175,7 @@ export function ImportSheet({
     onApply(rows.map((row) => ({ itemId: row.itemId, matchedName: row.matchedName, addedQuantity: row.quantity })))
   }
 
-  const thumb =
-    count > 0 ? (
-      <ThumbStack urls={previewUrls} className="size-14 rounded-xl" />
-    ) : (
-      <span className="grid size-14 shrink-0 place-items-center rounded-xl bg-surface text-ink-2">
-        <ClipboardPaste size={22} />
-      </span>
-    )
+  const thumb = <ThumbStack urls={previewUrls} className="size-14 rounded-xl" />
 
   let footer = null
   if (phase.step === 'loading') {
@@ -301,7 +290,6 @@ export function ImportSheet({
               </p>
               <p className="mt-0.5 text-[13px] leading-[18px] text-ink-3">
                 {count > 1 ? `사진 ${count}장에서 ` : ''}
-                {count === 0 ? 'Gemini 앱 결과에서 ' : ''}
                 {rows.length > 0 ? '묶음 수 × 주문 수량으로 계산했어요.' : '등록한 소모품과 같은 상품을 찾지 못했어요. 직접 추가할 수 있어요.'}
               </p>
               {phase.fallbackModel && (

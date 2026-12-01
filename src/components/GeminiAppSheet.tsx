@@ -1,5 +1,5 @@
-import { Check, ClipboardPaste, Copy, ExternalLink } from 'lucide-react'
-import { useState } from 'react'
+import { Check, ClipboardPaste, Copy, ImagePlus, Send } from 'lucide-react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import {
   buildAppPrompt,
   GEMINI_APP_URL,
@@ -7,14 +7,19 @@ import {
   parseAppResult,
   saveAppPromptSnapshot,
 } from '../lib/appPrompt'
+import { MAX_IMAGES } from '../lib/image'
 import type { ConsumableItem, StockMatch } from '../types'
 import { Button } from './Button'
 import { Sheet } from './Sheet'
+import { useToast } from './toast-context'
 
 export interface GeminiAppSheetProps {
   open: boolean
   items: ConsumableItem[]
+  /** Gemini 로 보낸 뒤 돌아와 다시 연 창이면 true: 붙여넣기 단계부터 보여 준다 */
+  returning?: boolean
   onClose: () => void
+  /** 읽은 결과. 받는 쪽에서 확인 없이 바로 재고에 더한다 */
   onResult: (matches: StockMatch[]) => void
 }
 
@@ -22,29 +27,93 @@ function canReadClipboard(): boolean {
   return typeof navigator.clipboard?.readText === 'function'
 }
 
-/** Gemini 앱에 붙여 넣을 프롬프트를 복사해 주고, 앱이 돌려준 답을 붙여 넣으면 읽는다 */
-export function GeminiAppSheet({ open, items, onClose, onResult }: GeminiAppSheetProps) {
+function canShareFiles(files: File[], text?: string): boolean {
+  if (files.length === 0 || typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') return false
+  try {
+    return navigator.canShare(text ? { files, text } : { files })
+  } catch {
+    return false
+  }
+}
+
+function useObjectUrls(files: File[]): string[] {
+  const urls = useMemo(() => files.map((file) => URL.createObjectURL(file)), [files])
+  useEffect(() => () => urls.forEach((url) => URL.revokeObjectURL(url)), [urls])
+  return urls
+}
+
+/**
+ * Gemini 앱으로 읽기: 사진을 고르고 프롬프트와 함께 공유 창으로 Gemini 에 보낸 뒤,
+ * 돌아와 답을 붙여 넣으면 바로 재고에 더한다. 웹앱은 Gemini 앱에 보내기를 대신 누르거나 답을 받아 올 수 없어
+ * 보내기와 답 복사는 사용자가 한다.
+ */
+export function GeminiAppSheet({ open, items, returning = false, onClose, onResult }: GeminiAppSheetProps) {
+  const toast = useToast()
+  const [files, setFiles] = useState<File[]>([])
+  const [sent, setSent] = useState(returning)
   const [copied, setCopied] = useState(false)
   const [showPrompt, setShowPrompt] = useState(false)
   const [manual, setManual] = useState(!canReadClipboard())
   const [text, setText] = useState('')
   const [error, setError] = useState('')
+  const fileRef = useRef<HTMLInputElement>(null)
+  const urls = useObjectUrls(files)
   const prompt = buildAppPrompt(items)
+  const shareable = canShareFiles(files)
+  const started = useRef(false)
 
-  const copyAndOpen = () => {
+  // 보내기를 누른 뒤 이 앱이 가려지면(Gemini 로 넘어가면) 보낸 것으로 본다
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden' && started.current) setSent(true)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [])
+
+  const pickFiles = (picked: File[]) => {
+    if (picked.length === 0) return
+    if (picked.length > MAX_IMAGES) toast({ message: `사진은 한 번에 ${MAX_IMAGES}장까지 보낼 수 있어요. 앞의 ${MAX_IMAGES}장만 골랐어요.` })
+    setFiles(picked.slice(0, MAX_IMAGES))
+    setError('')
+  }
+
+  const copyPrompt = () => {
+    const copying = navigator.clipboard?.writeText?.(prompt)
+    if (!copying) {
+      setShowPrompt(true)
+      return
+    }
+    copying.then(
+      () => setCopied(true),
+      () => setShowPrompt(true),
+    )
+  }
+
+  const openGemini = () => {
     saveAppPromptSnapshot(items)
+    started.current = true
+    setSent(true)
     setError('')
     // 복사와 새 창 열기 모두 사용자가 누른 순간에 해야 iOS 가 막지 않는다
-    const copying = navigator.clipboard?.writeText?.(prompt)
-    if (copying) {
-      copying.then(
-        () => setCopied(true),
-        () => setShowPrompt(true),
-      )
-    } else {
-      setShowPrompt(true)
-    }
+    copyPrompt()
     window.open(GEMINI_APP_URL, '_blank', 'noopener')
+  }
+
+  const shareToGemini = () => {
+    saveAppPromptSnapshot(items)
+    started.current = true
+    setError('')
+    // 공유 창은 누른 순간에 바로 열어야 해서 복사보다 먼저 부른다. 프롬프트는 공유 글로도 함께 보낸다
+    const data = canShareFiles(files, prompt) ? { files, text: prompt } : { files }
+    navigator.share(data).then(
+      () => setSent(true),
+      (caught: unknown) => {
+        if (caught instanceof DOMException && caught.name === 'AbortError') return
+        setError('공유 창을 열지 못했어요. 한 번 더 눌러 주세요.')
+      },
+    )
+    copyPrompt()
   }
 
   const read = (value: string) => {
@@ -74,54 +143,101 @@ export function GeminiAppSheet({ open, items, onClose, onResult }: GeminiAppShee
       open={open}
       onClose={onClose}
       title="Gemini 앱으로 읽기"
-      description="Gemini 앱에서 읽고 결과만 붙여 넣어요. API Key 가 없어도 돼요."
+      description={
+        sent
+          ? 'Gemini 답을 복사했으면 아래 단추를 눌러요. 확인 없이 바로 재고에 더하고, 알림에서 되돌릴 수 있어요.'
+          : '사진과 프롬프트를 Gemini 로 보내고, 답을 붙여 넣으면 재고에 바로 더해요.'
+      }
       footer={
         manual ? (
           <Button size="lg" block disabled={!text.trim()} onClick={() => read(text)}>
-            붙여 넣은 결과 읽기
+            붙여 넣은 결과로 더하기
           </Button>
         ) : (
-          <Button size="lg" block onClick={() => void pasteResult()}>
+          <Button size="lg" block variant={sent ? 'primary' : 'secondary'} onClick={() => void pasteResult()}>
             <ClipboardPaste size={19} />
-            결과 붙여넣기
+            결과 붙여넣고 더하기
           </Button>
         )
       }
     >
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden
+        onChange={(event) => {
+          const picked = Array.from(event.target.files ?? [])
+          event.target.value = ''
+          pickFiles(picked)
+        }}
+      />
       <ol className="flex flex-col gap-4 pt-1">
-        <li className="flex gap-3">
-          <StepNo n={1} />
-          <div className="min-w-0 flex-1">
-            <p className="text-[15px] leading-[22px] font-semibold">프롬프트를 복사하고 Gemini 를 열어요</p>
-            <p className="mt-0.5 text-[13px] leading-[18px] text-ink-3">등록한 소모품 {items.length}개가 프롬프트에 들어가요.</p>
-            <Button variant="secondary" block className="mt-2.5" onClick={copyAndOpen}>
-              {copied ? <Check size={18} /> : <Copy size={17} />}
-              {copied ? '복사했어요, 다시 열기' : '프롬프트 복사하고 Gemini 열기'}
-              {!copied && <ExternalLink size={15} className="text-ink-3" />}
+        <Step n={1} done={files.length > 0} title="주문내역 사진 고르기">
+          {files.length > 0 ? (
+            <div className="mt-2 flex items-center gap-3">
+              <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto no-scrollbar">
+                {urls.map((url, index) => (
+                  <img
+                    key={url}
+                    src={url}
+                    alt={`고른 사진 ${index + 1}`}
+                    className="size-12 shrink-0 rounded-lg bg-fill object-cover object-top"
+                  />
+                ))}
+              </div>
+              <Button size="sm" variant="secondary" onClick={() => fileRef.current?.click()}>
+                다시 고르기
+              </Button>
+            </div>
+          ) : (
+            <>
+              <p className="mt-0.5 text-[13px] leading-[18px] text-ink-3">고르지 않고 Gemini 에서 직접 첨부해도 돼요.</p>
+              <Button variant="secondary" block className="mt-2.5" onClick={() => fileRef.current?.click()}>
+                <ImagePlus size={18} />
+                사진 고르기
+              </Button>
+            </>
+          )}
+        </Step>
+
+        <Step n={2} done={sent} title={shareable ? 'Gemini 로 보내기' : '프롬프트 복사하고 Gemini 열기'}>
+          <p className="mt-0.5 text-[13px] leading-[18px] text-ink-3">
+            {shareable
+              ? '공유 창에서 Gemini 를 고르고 보내기를 눌러요. 프롬프트가 들어가 있지 않으면 길게 눌러 붙여 넣어요.'
+              : `Gemini 에서 사진을 첨부하고, 복사한 프롬프트를 붙여 넣어 보내요. 등록한 소모품 ${items.length}개가 들어가요.`}
+          </p>
+          <div className="mt-2.5 flex gap-2">
+            <Button variant={sent ? 'secondary' : 'primary'} className="flex-1" onClick={shareable ? shareToGemini : openGemini}>
+              {shareable ? <Send size={17} /> : <Copy size={17} />}
+              {shareable ? 'Gemini 로 보내기' : copied ? '다시 복사하고 열기' : '복사하고 Gemini 열기'}
             </Button>
-            {showPrompt && (
-              <textarea
-                readOnly
-                value={prompt}
-                aria-label="Gemini 에 붙여 넣을 프롬프트"
-                onFocus={(event) => event.currentTarget.select()}
-                className="mt-2 h-28 w-full resize-none rounded-xl bg-fill p-3 text-[13px] leading-[18px] text-ink-2 outline-none"
-              />
+            {shareable && (
+              <Button variant="secondary" onClick={copyPrompt} aria-label="프롬프트만 복사">
+                {copied ? <Check size={17} /> : <Copy size={17} />}
+                {copied ? '복사됨' : '프롬프트'}
+              </Button>
             )}
           </div>
-        </li>
-        <li className="flex gap-3">
-          <StepNo n={2} />
-          <p className="flex-1 text-[15px] leading-[22px]">
-            Gemini 에서 <b className="font-semibold">주문내역 사진</b>을 첨부하고, 복사한 글을 붙여 넣어 보내요. 여러 장도 돼요.
+          {showPrompt && (
+            <textarea
+              readOnly
+              value={prompt}
+              aria-label="Gemini 에 붙여 넣을 프롬프트"
+              onFocus={(event) => event.currentTarget.select()}
+              className="mt-2 h-28 w-full resize-none rounded-xl bg-fill p-3 text-[13px] leading-[18px] text-ink-2 outline-none"
+            />
+          )}
+        </Step>
+
+        <Step n={3} done={false} title="답 복사하고 돌아오기">
+          <p className="mt-0.5 text-[13px] leading-[18px] text-ink-3">
+            Gemini 답에 나온 코드 블록의 복사 단추를 누르고 이 앱으로 돌아와 아래 단추를 눌러요.
           </p>
-        </li>
-        <li className="flex gap-3">
-          <StepNo n={3} />
-          <p className="flex-1 text-[15px] leading-[22px]">
-            답에 나온 <b className="font-semibold">코드 블록의 복사 단추</b>를 누르고 이 앱으로 돌아와요.
-          </p>
-        </li>
+        </Step>
       </ol>
 
       {manual ? (
@@ -151,10 +267,20 @@ export function GeminiAppSheet({ open, items, onClose, onResult }: GeminiAppShee
   )
 }
 
-function StepNo({ n }: { n: number }) {
+function Step({ n, done, title, children }: { n: number; done: boolean; title: string; children?: ReactNode }) {
   return (
-    <span className="grid size-6 shrink-0 translate-y-px place-items-center rounded-full bg-fill text-[13px] font-bold tabular-nums">
-      {n}
-    </span>
+    <li className="flex gap-3">
+      <span
+        className={`grid size-6 shrink-0 translate-y-px place-items-center rounded-full text-[13px] font-bold tabular-nums ${
+          done ? 'bg-ok-soft text-ok-ink' : 'bg-fill'
+        }`}
+      >
+        {done ? <Check size={14} strokeWidth={3} /> : n}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-[15px] leading-[22px] font-semibold">{title}</p>
+        {children}
+      </div>
+    </li>
   )
 }

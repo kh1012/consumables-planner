@@ -11,7 +11,15 @@ import {
 } from '../services/gemini'
 import { perImageBudget } from './image'
 import { normalizeApiKey } from './apiKey'
-import { buildAppPrompt, parseAppResult } from './appPrompt'
+import {
+  APP_SESSION_MAX_AGE_MS,
+  buildAppPrompt,
+  finishAppSession,
+  hasPendingAppSession,
+  loadAppPromptSnapshot,
+  parseAppResult,
+  saveAppPromptSnapshot,
+} from './appPrompt'
 import type { ConsumableItem } from '../types'
 import { buildBackup, parseBackup } from './backup'
 import { coupangSearchUrl } from './coupang'
@@ -385,5 +393,21 @@ describe('Gemini 앱 결과 붙여넣기', () => {
 
   it('JSON 이 없으면 Error', () => {
     expect(() => parseAppResult('맞는 상품을 찾지 못했어요', items, null)).toThrow('결과를 읽지 못했어요')
+  })
+
+  it('보낸 뒤 30분 안이고 붙여 넣기 전이면 돌아왔을 때 다시 연다', () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, value),
+    })
+    expect(hasPendingAppSession()).toBe(false)
+    saveAppPromptSnapshot(items)
+    expect(hasPendingAppSession()).toBe(true)
+    expect(hasPendingAppSession(Date.now() + APP_SESSION_MAX_AGE_MS + 1)).toBe(false)
+    finishAppSession()
+    expect(hasPendingAppSession()).toBe(false)
+    expect(loadAppPromptSnapshot()).toEqual(['u-brita', 'u-razor', 'u-oralb'])
+    vi.unstubAllGlobals()
   })
 })

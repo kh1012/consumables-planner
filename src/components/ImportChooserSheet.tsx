@@ -25,7 +25,7 @@ export function ImportChooserSheet({ open, hasKey, onClose, onPhotos, onGeminiAp
         <Option
           icon={<MessageSquareShare size={22} />}
           title="Gemini 앱으로 읽기"
-          detail="Gemini 앱에서 읽고 결과만 붙여 넣어요. API Key 가 없어도 돼요."
+          detail="사진을 Gemini 앱으로 보내고, 답을 붙여 넣으면 바로 더해요. API Key 가 없어도 돼요."
           onClick={onGeminiApp}
         />
       </div>

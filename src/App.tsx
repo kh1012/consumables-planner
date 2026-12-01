@@ -11,6 +11,7 @@ import { useToast } from './components/toast-context'
 import { useConsumables } from './hooks/useConsumables'
 import { useApiKey, useGeminiModel } from './hooks/useSettings'
 import { useToday } from './hooks/useToday'
+import { finishAppSession, hasPendingAppSession } from './lib/appPrompt'
 import { formatMonthDay } from './lib/date'
 import { MAX_IMAGES } from './lib/image'
 import { DEFAULT_GEMINI_MODEL } from './services/gemini'
@@ -42,8 +43,6 @@ interface ImportState {
   open: boolean
   session: number
   files: File[]
-  /** Gemini 앱에서 읽어 붙여 넣은 결과 */
-  matches?: StockMatch[]
 }
 
 export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
@@ -62,7 +61,11 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
   const [importState, setImportState] = useState<ImportState>({ open: false, session: 0, files: [] })
   const imageInputRef = useRef<HTMLInputElement>(null)
   const [chooserOpen, setChooserOpen] = useState(false)
-  const [appSheet, setAppSheet] = useState({ open: false, session: 0 })
+  // Gemini 로 보낸 뒤 iOS 가 이 앱을 닫았다가 다시 열면 결과 붙여넣기 창부터 연다
+  const [appSheet, setAppSheet] = useState(() => {
+    const pending = hasPendingAppSession()
+    return { open: pending, session: 0, returning: pending }
+  })
   const swRegistration = useRef<ServiceWorkerRegistration | null>(null)
 
   const buyCount = useMemo(() => items.filter((item) => needsPurchase(item, today)).length, [items, today])
@@ -193,7 +196,7 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
 
   const chooseGeminiApp = () => {
     setChooserOpen(false)
-    setAppSheet((prev) => ({ open: true, session: prev.session + 1 }))
+    setAppSheet((prev) => ({ open: true, session: prev.session + 1, returning: false }))
   }
 
   const closeKeySheet = () => setKeySheet((prev) => ({ ...prev, open: false }))
@@ -204,6 +207,25 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
     closeKeySheet()
     setImportState((prev) => ({ open: prev.files.length > 0, session: prev.session + 1, files: prev.files }))
     toast({ message: 'API Key 를 저장했어요' })
+  }
+
+  // Gemini 앱 결과는 확인 창 없이 바로 더하고, 알림에서 되돌릴 수 있게 한다
+  const applyFromGeminiApp = (matches: StockMatch[]) => {
+    const ids = new Set(matches.map((match) => match.itemId))
+    const before = items.filter((item) => ids.has(item.id))
+    const names = new Map(items.map((item) => [item.id, item.name]))
+    const { changed, total } = store.addStock(matches)
+    finishAppSession()
+    setAppSheet((prev) => ({ ...prev, open: false }))
+    const message =
+      matches.length <= 3
+        ? `${matches.map((match) => `${names.get(match.itemId)} +${match.addedQuantity}`).join(', ')} 더했어요`
+        : `${changed}개 품목에 여분 ${total}개를 더했어요`
+    toast({
+      message,
+      action: { label: '되돌리기', onClick: () => before.forEach((item) => store.restore(item)) },
+      duration: 8000,
+    })
   }
 
   const applyImport = (matches: StockMatch[]) => {
@@ -340,20 +362,20 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
 
       <GeminiAppSheet
         key={appSheet.session}
-        open={appSheet.open}
+        open={appSheet.open && items.length > 0}
         items={items}
-        onClose={() => setAppSheet((prev) => ({ ...prev, open: false }))}
-        onResult={(matches) => {
+        returning={appSheet.returning}
+        onClose={() => {
+          finishAppSession()
           setAppSheet((prev) => ({ ...prev, open: false }))
-          setImportState((prev) => ({ open: true, session: prev.session + 1, files: [], matches }))
         }}
+        onResult={applyFromGeminiApp}
       />
 
       <ImportSheet
         key={importState.session}
         open={importState.open}
         files={importState.files}
-        initialMatches={importState.matches}
         items={items}
         apiKey={apiKey}
         model={model}

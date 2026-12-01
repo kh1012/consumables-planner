@@ -35,22 +35,53 @@ export function buildAppPrompt(items: PromptItem[]): string {
   ].join('\n')
 }
 
-/** 프롬프트를 복사한 때의 순서를 남긴다. 앱을 오가는 사이 iOS 가 이 앱을 닫아도 번호를 맞출 수 있게 */
-export function saveAppPromptSnapshot(items: PromptItem[]): void {
+/** Gemini 로 보낸 뒤 이 시간이 지나면 돌아와도 결과 붙여넣기 창을 저절로 열지 않는다 */
+export const APP_SESSION_MAX_AGE_MS = 30 * 60 * 1000
+
+interface AppSession {
+  ids: string[]
+  at: number
+  /** Gemini 로 보냈고 아직 결과를 붙여 넣지 않음 */
+  pending: boolean
+}
+
+function readSession(): AppSession | null {
   try {
-    localStorage.setItem(STORAGE_KEYS.appPrompt, JSON.stringify({ ids: items.map((item) => item.id), at: Date.now() }))
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.appPrompt) ?? 'null') as Partial<AppSession> | null
+    if (!parsed || !Array.isArray(parsed.ids) || !parsed.ids.every((id) => typeof id === 'string')) return null
+    return { ids: parsed.ids, at: Number(parsed.at) || 0, pending: parsed.pending === true }
+  } catch {
+    return null
+  }
+}
+
+function writeSession(session: AppSession): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.appPrompt, JSON.stringify(session))
   } catch {
     // 저장 공간이 막혀도 지금 목록 순서로 읽는다
   }
 }
 
+/** Gemini 로 보낼 때의 순서를 남긴다. 앱을 오가는 사이 iOS 가 이 앱을 닫아도 번호를 맞추고, 돌아오면 결과 창을 다시 연다 */
+export function saveAppPromptSnapshot(items: PromptItem[]): void {
+  writeSession({ ids: items.map((item) => item.id), at: Date.now(), pending: true })
+}
+
 export function loadAppPromptSnapshot(): string[] | null {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.appPrompt) ?? 'null') as { ids?: unknown } | null
-    return Array.isArray(parsed?.ids) && parsed.ids.every((id) => typeof id === 'string') ? (parsed.ids as string[]) : null
-  } catch {
-    return null
-  }
+  return readSession()?.ids ?? null
+}
+
+/** 보낸 지 오래되지 않았고 아직 결과를 붙여 넣지 않았으면 true */
+export function hasPendingAppSession(now = Date.now()): boolean {
+  const session = readSession()
+  return Boolean(session?.pending && now - session.at < APP_SESSION_MAX_AGE_MS)
+}
+
+/** 결과를 붙여 넣었거나 사용자가 창을 닫으면 저절로 다시 열지 않게 한다. 번호 순서는 남겨 둔다 */
+export function finishAppSession(): void {
+  const session = readSession()
+  if (session?.pending) writeSession({ ...session, pending: false })
 }
 
 /**
