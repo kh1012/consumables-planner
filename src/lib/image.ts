@@ -6,6 +6,17 @@ const MAX_BYTES_AS_IS = 3.5 * 1024 * 1024
 /** 긴 스크롤 캡처도 글자를 읽을 수 있게 가로를 기준으로 줄인다 */
 const MAX_WIDTH = 1440
 const MAX_HEIGHT = 7200
+/** 한 번에 올릴 수 있는 사진 수 */
+export const MAX_IMAGES = 10
+/** 여러 장을 한 요청에 담을 때 원본 크기 합의 상한(base64 로 늘어나도 Gemini 요청 상한 20MB 안에 들게) */
+const TOTAL_BYTES_BUDGET = 12 * 1024 * 1024
+/** 줄인 뒤에도 base64 길이 합이 이보다 크면 보내지 않는다 */
+const MAX_TOTAL_BASE64 = 18 * 1024 * 1024
+
+interface PrepareOptions {
+  maxBytesAsIs?: number
+  maxWidth?: number
+}
 
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -42,13 +53,15 @@ async function loadImage(file: File): Promise<{ source: CanvasImageSource; width
 }
 
 /** Gemini 에 보낼 이미지: 작으면 그대로, 크면 JPEG 로 줄인다 */
-export async function prepareImage(file: File): Promise<ImagePayload> {
-  if (PASS_THROUGH_TYPES.has(file.type) && file.size <= MAX_BYTES_AS_IS) {
+export async function prepareImage(file: File, options: PrepareOptions = {}): Promise<ImagePayload> {
+  const maxBytesAsIs = options.maxBytesAsIs ?? MAX_BYTES_AS_IS
+  const maxWidth = options.maxWidth ?? MAX_WIDTH
+  if (PASS_THROUGH_TYPES.has(file.type) && file.size <= maxBytesAsIs) {
     return { base64: await blobToBase64(file), mimeType: file.type }
   }
   const image = await loadImage(file)
   try {
-    const scale = Math.min(1, MAX_WIDTH / image.width, MAX_HEIGHT / image.height)
+    const scale = Math.min(1, maxWidth / image.width, MAX_HEIGHT / image.height)
     const width = Math.max(1, Math.round(image.width * scale))
     const height = Math.max(1, Math.round(image.height * scale))
     const canvas = document.createElement('canvas')
@@ -65,4 +78,25 @@ export async function prepareImage(file: File): Promise<ImagePayload> {
   } finally {
     image.close()
   }
+}
+
+/** 한 장에 쓸 수 있는 원본 크기: 장 수가 늘면 나눠 쓴다 */
+export function perImageBudget(count: number): number {
+  return Math.min(MAX_BYTES_AS_IS, Math.floor(TOTAL_BYTES_BUDGET / Math.max(1, count)))
+}
+
+/**
+ * 여러 장을 한 요청에 담을 수 있게 준비한다. 휴대폰 메모리를 아끼려고 한 장씩 차례로 줄인다.
+ * 합이 너무 크면 Error 를 던진다.
+ */
+export async function prepareImages(files: File[]): Promise<ImagePayload[]> {
+  const options: PrepareOptions = {
+    maxBytesAsIs: perImageBudget(files.length),
+    maxWidth: files.length > 3 ? 1280 : MAX_WIDTH,
+  }
+  const images: ImagePayload[] = []
+  for (const file of files) images.push(await prepareImage(file, options))
+  const total = images.reduce((sum, image) => sum + image.base64.length, 0)
+  if (total > MAX_TOTAL_BASE64) throw new Error('사진이 너무 커요. 장 수를 줄여 다시 시도해 주세요.')
+  return images
 }

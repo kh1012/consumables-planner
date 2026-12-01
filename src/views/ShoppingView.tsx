@@ -63,7 +63,7 @@ export function ShoppingView({ items, today, onEdit, onImport }: ShoppingViewPro
 
             <div className="mt-4 rounded-[20px] bg-surface p-4">
               <p className="text-[14px] leading-5 text-ink-2">
-                샀다면 주문내역 캡처를 올려 여분 재고를 한 번에 채울 수 있어요.
+                샀다면 주문내역 캡처를 올려 여분 재고를 한 번에 채울 수 있어요. 여러 장도 함께 올릴 수 있어요.
               </p>
               <Button variant="secondary" block className="mt-3" onClick={onImport}>
                 <ScanLine size={18} />

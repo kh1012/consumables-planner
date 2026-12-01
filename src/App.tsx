@@ -10,6 +10,7 @@ import { useConsumables } from './hooks/useConsumables'
 import { useApiKey, useGeminiModel } from './hooks/useSettings'
 import { useToday } from './hooks/useToday'
 import { formatMonthDay } from './lib/date'
+import { MAX_IMAGES } from './lib/image'
 import { DEFAULT_GEMINI_MODEL } from './services/gemini'
 import { withObjectParticle } from './lib/josa'
 import type { ItemPreset } from './lib/presets'
@@ -38,7 +39,7 @@ interface KeySheetState {
 interface ImportState {
   open: boolean
   session: number
-  file: File | null
+  files: File[]
 }
 
 export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
@@ -54,7 +55,7 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
   const [replaceSheet, setReplaceSheet] = useState<{ open: boolean; id: string | null }>({ open: false, id: null })
   const [deleteSheet, setDeleteSheet] = useState(false)
   const [keySheet, setKeySheet] = useState<KeySheetState>({ open: false, session: 0, mode: 'first' })
-  const [importState, setImportState] = useState<ImportState>({ open: false, session: 0, file: null })
+  const [importState, setImportState] = useState<ImportState>({ open: false, session: 0, files: [] })
   const imageInputRef = useRef<HTMLInputElement>(null)
 
   const buyCount = useMemo(() => items.filter((item) => needsPurchase(item, today)).length, [items, today])
@@ -178,7 +179,7 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
     if (keySheet.mode !== 'retry') return
     // 키를 바꿨으면 같은 캡처로 바로 다시 분석한다
     closeKeySheet()
-    setImportState((prev) => ({ open: Boolean(prev.file), session: prev.session + 1, file: prev.file }))
+    setImportState((prev) => ({ open: prev.files.length > 0, session: prev.session + 1, files: prev.files }))
     toast({ message: 'API Key 를 저장했어요' })
   }
 
@@ -217,13 +218,19 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
         ref={imageInputRef}
         type="file"
         accept="image/*"
+        multiple
         className="sr-only"
         tabIndex={-1}
         aria-hidden
         onChange={(event) => {
-          const file = event.target.files?.[0]
+          const picked = Array.from(event.target.files ?? [])
           event.target.value = ''
-          if (file) setImportState((prev) => ({ open: true, session: prev.session + 1, file }))
+          if (picked.length === 0) return
+          const files = picked.slice(0, MAX_IMAGES)
+          if (picked.length > MAX_IMAGES) {
+            toast({ message: `사진은 한 번에 ${MAX_IMAGES}장까지 읽어요. 앞의 ${MAX_IMAGES}장만 올렸어요.` })
+          }
+          setImportState((prev) => ({ open: true, session: prev.session + 1, files }))
         }}
       />
 
@@ -282,7 +289,7 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
         next={
           keySheet.mode === 'first'
             ? {
-                label: '주문내역 캡처 고르기',
+                label: '주문내역 사진 고르기',
                 onClick: () => {
                   closeKeySheet()
                   imageInputRef.current?.click()
@@ -295,7 +302,7 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
       <ImportSheet
         key={importState.session}
         open={importState.open}
-        file={importState.file}
+        files={importState.files}
         items={items}
         apiKey={apiKey}
         model={model}

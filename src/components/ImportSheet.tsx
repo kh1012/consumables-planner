@@ -1,7 +1,7 @@
 import { ChevronDown, CircleAlert, KeyRound, LoaderCircle, Plus, RefreshCw, Settings, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { newId } from '../lib/id'
-import { prepareImage } from '../lib/image'
+import { prepareImages } from '../lib/image'
 import { MAX_SPARE } from '../lib/items'
 import { DEFAULT_GEMINI_MODEL, extractPurchases, GeminiError, type GeminiErrorKind } from '../services/gemini'
 import type { ConsumableItem, StockMatch } from '../types'
@@ -17,13 +17,14 @@ interface Row {
 }
 
 type Phase =
-  | { step: 'loading' }
-  | { step: 'review'; rows: Row[] }
+  | { step: 'loading'; status?: string }
+  | { step: 'review'; rows: Row[]; fallbackModel?: string }
   | { step: 'error'; message: string; kind?: GeminiErrorKind; detail?: string; suggestedModel?: string }
 
 export interface ImportSheetProps {
   open: boolean
-  file: File | null
+  /** 올린 주문내역 캡처(한 장 이상) */
+  files: File[]
   items: ConsumableItem[]
   apiKey: string
   model: string
@@ -36,18 +37,48 @@ export interface ImportSheetProps {
   onClose: () => void
 }
 
-function useObjectUrl(file: File | null): string | null {
-  const url = useMemo(() => (file ? URL.createObjectURL(file) : null), [file])
-  useEffect(() => () => {
-    if (url) URL.revokeObjectURL(url)
-  }, [url])
-  return url
+function useObjectUrls(files: File[]): string[] {
+  const urls = useMemo(() => files.map((file) => URL.createObjectURL(file)), [files])
+  useEffect(() => () => urls.forEach((url) => URL.revokeObjectURL(url)), [urls])
+  return urls
+}
+
+const BACK_CARD = ['-rotate-[7deg] -translate-x-[6%]', 'rotate-[7deg] translate-x-[6%]']
+
+/** 올린 캡처를 겹쳐 보여 준다. 여러 장이면 뒤에 두 장까지 기울여 두고 장 수를 붙인다 */
+function ThumbStack({ urls, className, children }: { urls: string[]; className: string; children?: ReactNode }) {
+  const back = urls.slice(1, 3)
+  return (
+    <div className={`relative shrink-0 ${className}`}>
+      {back.map((url, index) => (
+        <img
+          key={url}
+          src={url}
+          alt=""
+          className={`absolute inset-0 size-full rounded-[inherit] bg-fill object-cover object-top opacity-80 shadow-sm ${BACK_CARD[index]}`}
+        />
+      ))}
+      {urls[0] && (
+        <img
+          src={urls[0]}
+          alt={urls.length > 1 ? `올린 주문내역 캡처 ${urls.length}장` : '올린 주문내역 캡처'}
+          className="absolute inset-0 size-full rounded-[inherit] bg-fill object-cover object-top shadow-sm"
+        />
+      )}
+      {children}
+      {urls.length > 1 && (
+        <span className="absolute -right-1.5 -bottom-1.5 grid h-6 min-w-6 place-items-center rounded-full bg-ink px-1.5 text-[12px] font-bold text-bg tabular-nums">
+          {urls.length}
+        </span>
+      )}
+    </div>
+  )
 }
 
 /** 주문 내역 캡처를 Gemini 로 읽고, 결과를 고친 뒤 여분 재고에 더한다 */
 export function ImportSheet({
   open,
-  file,
+  files,
   items,
   apiKey,
   model,
@@ -59,7 +90,8 @@ export function ImportSheet({
 }: ImportSheetProps) {
   const [phase, setPhase] = useState<Phase>({ step: 'loading' })
   const [attempt, setAttempt] = useState(0)
-  const previewUrl = useObjectUrl(file)
+  const previewUrls = useObjectUrls(files)
+  const count = files.length
   const itemMap = useMemo(() => new Map(items.map((item) => [item.id, item])), [items])
 
   // 분석 중에 목록 · 키가 바뀌어도 다시 부르지 않게 최신 값을 ref 로 읽는다
@@ -69,22 +101,27 @@ export function ImportSheet({
   }, [items, apiKey, model])
 
   useEffect(() => {
-    if (!file) return
+    if (files.length === 0) return
     const controller = new AbortController()
+    const setStatus = (status: string) =>
+      setPhase((prev) => (prev.step === 'loading' && !controller.signal.aborted ? { step: 'loading', status } : prev))
     ;(async () => {
       try {
         const { items: currentItems, apiKey: key, model: modelName } = latest.current
-        const image = await prepareImage(file)
-        const matches = await extractPurchases({
+        const images = await prepareImages(files)
+        const requested = modelName.trim() || DEFAULT_GEMINI_MODEL
+        const { matches, model: answered } = await extractPurchases({
           apiKey: key,
-          model: modelName,
-          image,
+          model: requested,
+          images,
           items: currentItems.map(({ id, name }) => ({ id, name })),
           signal: controller.signal,
+          onStatus: setStatus,
         })
         if (controller.signal.aborted) return
         setPhase({
           step: 'review',
+          fallbackModel: answered !== requested ? answered : undefined,
           rows: matches.map((match) => ({
             key: newId(),
             itemId: match.itemId,
@@ -104,11 +141,11 @@ export function ImportSheet({
       }
     })()
     return () => controller.abort()
-  }, [file, attempt])
+  }, [files, attempt])
 
   const rows = phase.step === 'review' ? phase.rows : []
   const setRows = (update: (rows: Row[]) => Row[]) =>
-    setPhase((prev) => (prev.step === 'review' ? { step: 'review', rows: update(prev.rows) } : prev))
+    setPhase((prev) => (prev.step === 'review' ? { ...prev, rows: update(prev.rows) } : prev))
 
   const addRow = () => {
     const used = new Set(rows.map((row) => row.itemId))
@@ -121,9 +158,7 @@ export function ImportSheet({
     onApply(rows.map((row) => ({ itemId: row.itemId, matchedName: row.matchedName, addedQuantity: row.quantity })))
   }
 
-  const thumb = previewUrl ? (
-    <img src={previewUrl} alt="올린 주문 내역 캡처" className="size-14 shrink-0 rounded-xl bg-fill object-cover object-top" />
-  ) : null
+  const thumb = <ThumbStack urls={previewUrls} className="size-14 rounded-xl" />
 
   let footer = null
   if (phase.step === 'loading') {
@@ -196,16 +231,17 @@ export function ImportSheet({
     >
       {phase.step === 'loading' && (
         <div className="flex flex-col items-center pt-4 pb-6 text-center">
-          <div className="relative">
-            {previewUrl && (
-              <img src={previewUrl} alt="" className="h-44 w-32 rounded-2xl bg-fill object-cover object-top" />
-            )}
-            <div className="absolute inset-0 grid place-items-center rounded-2xl bg-black/35">
+          <ThumbStack urls={previewUrls} className="h-44 w-32 rounded-2xl">
+            <div className="absolute inset-0 grid place-items-center rounded-[inherit] bg-black/35">
               <LoaderCircle size={30} className="animate-spin text-white" />
             </div>
-          </div>
-          <p className="mt-5 text-[17px] font-semibold">주문내역을 읽고 있어요</p>
-          <p className="mt-1 text-[14px] text-ink-3">보통 5 ~ 20초 걸려요.</p>
+          </ThumbStack>
+          <p className="mt-6 text-[17px] font-semibold">
+            {count > 1 ? `주문내역 ${count}장을 읽고 있어요` : '주문내역을 읽고 있어요'}
+          </p>
+          <p aria-live="polite" className="mt-1 text-[14px] text-ink-3">
+            {phase.status ?? (count > 1 ? '장 수가 많으면 30초 넘게 걸릴 수 있어요.' : '보통 5 ~ 20초 걸려요.')}
+          </p>
         </div>
       )}
 
@@ -233,8 +269,14 @@ export function ImportSheet({
                 {rows.length > 0 ? `${rows.length}개 품목을 찾았어요` : '맞는 품목이 없어요'}
               </p>
               <p className="mt-0.5 text-[13px] leading-[18px] text-ink-3">
+                {count > 1 ? `사진 ${count}장에서 ` : ''}
                 {rows.length > 0 ? '묶음 수 × 주문 수량으로 계산했어요.' : '등록한 소모품과 같은 상품을 찾지 못했어요. 직접 추가할 수 있어요.'}
               </p>
+              {phase.fallbackModel && (
+                <p className="mt-1 text-[12px] leading-[17px] text-ink-3">
+                  고른 모델이 답하지 않아 {phase.fallbackModel} 로 읽었어요.
+                </p>
+              )}
             </div>
           </div>
 

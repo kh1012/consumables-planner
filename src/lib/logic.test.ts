@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildPrompt, buildRequestBody, DEFAULT_GEMINI_MODEL, GeminiError, parseGeminiResponse, verifyApiKey } from '../services/gemini'
+import {
+  buildPrompt,
+  buildRequestBody,
+  DEFAULT_GEMINI_MODEL,
+  extractPurchases,
+  GeminiError,
+  parseGeminiResponse,
+  verifyApiKey,
+} from '../services/gemini'
+import { perImageBudget } from './image'
 import { normalizeApiKey } from './apiKey'
 import type { ConsumableItem } from '../types'
 import { buildBackup, parseBackup } from './backup'
@@ -233,8 +242,89 @@ describe('API Key', () => {
 describe('Gemini 요청', () => {
   it('기본 모델은 최신 Flash 별칭, temperature 는 보내지 않는다', () => {
     expect(DEFAULT_GEMINI_MODEL).toBe('gemini-flash-latest')
-    const body = buildRequestBody({ image: { base64: 'AA', mimeType: 'image/png' }, items: [{ id: 'a', name: '칫솔모' }] })
+    const body = buildRequestBody({ images: [{ base64: 'AA', mimeType: 'image/png' }], items: [{ id: 'a', name: '칫솔모' }] })
     expect(body.generationConfig).not.toHaveProperty('temperature')
     expect(body.generationConfig.responseMimeType).toBe('application/json')
+  })
+})
+
+describe('사진 여러 장', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  const ok = (text: string) => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }), { status: 200 })
+  const fail = (status: number, message: string) => new Response(JSON.stringify({ error: { code: status, message } }), { status })
+  const BUSY = 'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.'
+  const input = {
+    apiKey: 'AIzaGood',
+    model: 'gemini-flash-latest',
+    images: [
+      { base64: 'AA', mimeType: 'image/png' },
+      { base64: 'BB', mimeType: 'image/jpeg' },
+    ],
+    items: [{ id: 'a', name: '칫솔모' }],
+  }
+  const run = async (responses: Response[]) => {
+    vi.stubGlobal('window', globalThis)
+    vi.useFakeTimers()
+    const urls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        urls.push(url.replace('https://generativelanguage.googleapis.com/v1beta/models/', ''))
+        return responses.shift() ?? fail(500, 'no more')
+      }),
+    )
+    const statuses: string[] = []
+    const promise = extractPurchases({ ...input, onStatus: (text) => statuses.push(text) })
+    const settled = promise.then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error }),
+    )
+    await vi.runAllTimersAsync()
+    return { ...(await settled), urls, statuses }
+  }
+
+  it('여러 장은 번호를 붙여 한 요청에 담고, 겹친 주문 줄은 한 번만 세라고 적는다', () => {
+    const body = buildRequestBody(input)
+    const parts = body.contents[0].parts as Record<string, unknown>[]
+    expect(parts.map((part) => ('text' in part ? String(part.text).slice(0, 8) : 'image'))).toEqual([
+      '[이미지 1]',
+      'image',
+      '[이미지 2]',
+      'image',
+      '너는 쇼핑몰 주',
+    ])
+    expect(buildPrompt(input.items, 2)).toContain('이미지는 모두 2장')
+    expect(buildPrompt(input.items, 1)).not.toContain('이미지는 모두')
+  })
+
+  it('장 수가 늘면 한 장에 쓸 크기를 나눈다', () => {
+    expect(perImageBudget(1)).toBe(3.5 * 1024 * 1024)
+    expect(perImageBudget(10)).toBe(Math.floor((12 * 1024 * 1024) / 10))
+  })
+
+  it('붐비면 같은 모델로 다시 보낸다', async () => {
+    const result = await run([fail(503, BUSY), ok('[{"itemId":"a","matchedName":"칫솔모 4입","addedQuantity":4}]')])
+    expect(result.urls).toEqual(['gemini-flash-latest:generateContent', 'gemini-flash-latest:generateContent'])
+    expect(result).toMatchObject({ value: { model: 'gemini-flash-latest', matches: [{ itemId: 'a', addedQuantity: 4 }] } })
+    expect(result.statuses[0]).toContain('다시 보내는 중')
+  })
+
+  it('계속 붐비면 다른 모델로 넘어간다', async () => {
+    const result = await run([fail(503, BUSY), fail(503, BUSY), fail(503, BUSY), ok('[]')])
+    expect(result.urls.at(-1)).toBe('gemini-3.5-flash:generateContent')
+    expect(result).toMatchObject({ value: { model: 'gemini-3.5-flash', matches: [] } })
+  })
+
+  it('모두 실패하면 처음 모델의 오류, 키 오류는 넘어가지 않는다', async () => {
+    const busy = await run(Array.from({ length: 9 }, () => fail(503, BUSY)))
+    expect(busy.urls).toHaveLength(9)
+    expect(busy).toMatchObject({ error: { kind: 'server', detail: BUSY } })
+    const auth = await run([fail(400, 'API key not valid. Please pass a valid API key.')])
+    expect(auth.urls).toHaveLength(1)
+    expect(auth).toMatchObject({ error: { kind: 'auth' } })
   })
 })
