@@ -21,18 +21,22 @@ export interface GeminiErrorExtra {
   detail?: string
   /** 모델 오류일 때 Google 이 바꾸라고 알려 준 모델 이름 */
   suggestedModel?: string
+  /** HTTP 상태 코드 */
+  status?: number
 }
 
 export class GeminiError extends Error {
   kind: GeminiErrorKind
   detail?: string
   suggestedModel?: string
+  status?: number
   constructor(kind: GeminiErrorKind, message: string, extra: GeminiErrorExtra = {}) {
     super(message)
     this.name = 'GeminiError'
     this.kind = kind
     this.detail = extra.detail
     this.suggestedModel = extra.suggestedModel
+    this.status = extra.status
   }
 }
 
@@ -92,7 +96,18 @@ const RESPONSE_SCHEMA = {
   },
 }
 
-export function buildRequestBody(input: Pick<ExtractInput, 'images' | 'items'>) {
+/**
+ * 모델이 답하기 전에 추론하는 양. 캡처에서 상품과 수량을 옮겨 적는 일이라 깊게 추론할 필요가 없고,
+ * 추론이 길면 답이 수십 초 늦어진다. Gemini 2.x 는 이 값을 받지 않아 넣지 않는다.
+ */
+export function thinkingConfigFor(model: string): { thinkingLevel: 'low' } | undefined {
+  return /^gemini-2[.-]/.test(model) ? undefined : { thinkingLevel: 'low' }
+}
+
+export function buildRequestBody(
+  input: Pick<ExtractInput, 'images' | 'items'>,
+  thinkingConfig?: ReturnType<typeof thinkingConfigFor>,
+) {
   const { images } = input
   // 여러 장이면 각 이미지 앞에 번호를 붙여 모델이 장을 나눠 읽게 한다
   const imageParts = images.flatMap((image, index) => {
@@ -110,6 +125,7 @@ export function buildRequestBody(input: Pick<ExtractInput, 'images' | 'items'>) 
     generationConfig: {
       responseMimeType: 'application/json',
       responseSchema: RESPONSE_SCHEMA,
+      ...(thinkingConfig ? { thinkingConfig } : {}),
     },
   }
 }
@@ -183,18 +199,25 @@ async function generateOnce(input: ExtractInput, model: string, body: string, va
 export async function extractPurchases(input: ExtractInput): Promise<ExtractResult> {
   const primary = (input.model ?? '').trim() || DEFAULT_GEMINI_MODEL
   const models = [primary, ...FALLBACK_MODELS.filter((name) => name !== primary)]
-  const body = JSON.stringify(buildRequestBody(input))
   const validIds = new Set(input.items.map((item) => item.id))
   let firstError: GeminiError | null = null
 
   for (const [modelIndex, model] of models.entries()) {
     if (modelIndex > 0) input.onStatus?.(`다른 모델(${model})로 다시 읽고 있어요`)
+    let thinking = thinkingConfigFor(model)
     for (let attempt = 0; ; attempt++) {
       try {
+        const body = JSON.stringify(buildRequestBody(input, thinking))
         const matches = await generateOnce(input, model, body, validIds)
         return { matches, model }
       } catch (error) {
         if (!(error instanceof GeminiError)) throw error
+        // 추론 양 설정을 받지 않는 모델이면 빼고 한 번 더 보낸다
+        if (thinking && error.status === 400 && error.kind === 'unknown') {
+          thinking = undefined
+          attempt--
+          continue
+        }
         const busy = error.kind === 'server' && attempt < RETRY_DELAYS_MS.length
         if (busy) {
           input.onStatus?.(`모델이 붐벼서 다시 보내는 중이에요 (${attempt + 2}번째)`)
@@ -255,7 +278,7 @@ async function toHttpError(response: Response, model: string): Promise<GeminiErr
     // 본문 없음
   }
   const { status } = response
-  const extra: GeminiErrorExtra = { detail: message || undefined }
+  const extra: GeminiErrorExtra = { detail: message || undefined, status }
   if (/api key not valid|api key expired|api_key_invalid|invalid api key/i.test(message)) {
     return new GeminiError('auth', 'API Key 가 올바르지 않아요. 키를 다시 확인해 주세요.', extra)
   }

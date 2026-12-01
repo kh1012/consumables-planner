@@ -1,8 +1,11 @@
 import type { ImagePayload } from '../services/gemini'
 
 const PASS_THROUGH_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
-/** 이보다 작은 JPEG · PNG · WebP 는 글자가 흐려지지 않게 그대로 보낸다 */
-const MAX_BYTES_AS_IS = 3.5 * 1024 * 1024
+/**
+ * 이보다 작은 JPEG, PNG, WebP 는 그대로 보낸다. 더 크면 JPEG 로 줄인다.
+ * iPhone 캡처(PNG)는 1 ~ 3MB 라 그대로 보내면 올리는 데 오래 걸리고, JPEG 로 바꿔도 글자는 읽힌다.
+ */
+const MAX_BYTES_AS_IS = 1.2 * 1024 * 1024
 /** 긴 스크롤 캡처도 글자를 읽을 수 있게 가로를 기준으로 줄인다 */
 const MAX_WIDTH = 1440
 const MAX_HEIGHT = 7200

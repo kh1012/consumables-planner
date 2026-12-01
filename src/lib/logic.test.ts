@@ -6,6 +6,7 @@ import {
   extractPurchases,
   GeminiError,
   parseGeminiResponse,
+  thinkingConfigFor,
   verifyApiKey,
 } from '../services/gemini'
 import { perImageBudget } from './image'
@@ -301,8 +302,22 @@ describe('사진 여러 장', () => {
     expect(buildPrompt(input.items, 1)).not.toContain('이미지는 모두')
   })
 
+  it('추론 양은 낮게, Gemini 2.x 에는 넣지 않는다', () => {
+    expect(thinkingConfigFor('gemini-flash-latest')).toEqual({ thinkingLevel: 'low' })
+    expect(thinkingConfigFor('gemini-3.5-flash')).toEqual({ thinkingLevel: 'low' })
+    expect(thinkingConfigFor('gemini-2.5-flash')).toBeUndefined()
+    const body = buildRequestBody(input, thinkingConfigFor('gemini-3.5-flash'))
+    expect(body.generationConfig).toMatchObject({ thinkingConfig: { thinkingLevel: 'low' } })
+  })
+
+  it('추론 양 설정을 받지 않으면 빼고 다시 보낸다', async () => {
+    const result = await run([fail(400, 'Unknown name "thinkingLevel"'), ok('[]')])
+    expect(result.urls).toEqual(['gemini-flash-latest:generateContent', 'gemini-flash-latest:generateContent'])
+    expect(result).toMatchObject({ value: { model: 'gemini-flash-latest' } })
+  })
+
   it('장 수가 늘면 한 장에 쓸 크기를 나눈다', () => {
-    expect(perImageBudget(1)).toBe(3.5 * 1024 * 1024)
+    expect(perImageBudget(1)).toBe(1.2 * 1024 * 1024)
     expect(perImageBudget(10)).toBe(Math.floor((12 * 1024 * 1024) / 10))
   })
 

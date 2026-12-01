@@ -43,6 +43,17 @@ function useObjectUrls(files: File[]): string[] {
   return urls
 }
 
+/** 읽기 시작한 뒤 지난 초. 오래 걸릴 때 멈춘 것인지 아닌지 보이게 한다 */
+function Elapsed() {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const started = Date.now()
+    const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  return <span className="tabular-nums">{seconds}초</span>
+}
+
 const BACK_CARD = ['-rotate-[7deg] -translate-x-[6%]', 'rotate-[7deg] translate-x-[6%]']
 
 /** 올린 캡처를 겹쳐 보여 준다. 여러 장이면 뒤에 두 장까지 기울여 두고 장 수를 붙인다 */
@@ -108,7 +119,9 @@ export function ImportSheet({
     ;(async () => {
       try {
         const { items: currentItems, apiKey: key, model: modelName } = latest.current
+        setStatus('사진을 준비하고 있어요')
         const images = await prepareImages(files)
+        setStatus('Gemini 가 읽는 중이에요')
         const requested = modelName.trim() || DEFAULT_GEMINI_MODEL
         const { matches, model: answered } = await extractPurchases({
           apiKey: key,
@@ -240,7 +253,10 @@ export function ImportSheet({
             {count > 1 ? `주문내역 ${count}장을 읽고 있어요` : '주문내역을 읽고 있어요'}
           </p>
           <p aria-live="polite" className="mt-1 text-[14px] text-ink-3">
-            {phase.status ?? (count > 1 ? '장 수가 많으면 30초 넘게 걸릴 수 있어요.' : '보통 5 ~ 20초 걸려요.')}
+            {phase.status ?? '사진을 준비하고 있어요'}
+          </p>
+          <p className="mt-3 text-[13px] text-ink-3">
+            <Elapsed key={attempt} /> 지남, 보통 {count > 1 ? '10 ~ 30초' : '5 ~ 20초'}
           </p>
         </div>
       )}
