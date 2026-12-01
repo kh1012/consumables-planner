@@ -1,15 +1,10 @@
-import { ArrowDownToLine, ChevronRight, Download, KeyRound, LoaderCircle, Share, SquarePlus, Trash2, Upload } from 'lucide-react'
+import { ArrowDownToLine, ChevronRight, Download, LoaderCircle, Share, SquarePlus, Trash2, Upload } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { ApiKeyInput } from '../components/ApiKeyInput'
-import { Button } from '../components/Button'
 import { ConfirmSheet } from '../components/ConfirmSheet'
 import { PageHeader } from '../components/PageHeader'
 import { useToast } from '../components/toast-context'
-import { useApiKeyEntry } from '../hooks/useApiKeyEntry'
-import { useApiKey, useGeminiModel } from '../hooks/useSettings'
 import { parseBackup, saveBackup } from '../lib/backup'
 import { isStandalone } from '../lib/standalone'
-import { DEFAULT_GEMINI_MODEL, GEMINI_KEY_URL } from '../services/gemini'
 import type { ConsumableItem } from '../types'
 
 export interface SettingsViewProps {
@@ -24,7 +19,6 @@ export interface SettingsViewProps {
 }
 
 type Confirm =
-  | { type: 'deleteKey' }
   | { type: 'clearAll' }
   | { type: 'restore'; items: ConsumableItem[] }
   | null
@@ -37,11 +31,6 @@ function formatBuiltAt(iso: string): string {
   return `${date.getMonth() + 1}월 ${date.getDate()}일 ${time}`
 }
 
-function maskKey(key: string): string {
-  if (key.length <= 10) return '•'.repeat(key.length)
-  return `${key.slice(0, 4)}••••${key.slice(-4)}`
-}
-
 export function SettingsView({
   items,
   today,
@@ -52,9 +41,6 @@ export function SettingsView({
   onUpdate,
 }: SettingsViewProps) {
   const toast = useToast()
-  const [apiKey, , removeApiKey] = useApiKey()
-  const [model, setModel, resetModel] = useGeminiModel()
-  const [modelDraft, setModelDraft] = useState(model)
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -68,23 +54,6 @@ export function SettingsView({
   const ask = (next: Exclude<Confirm, null>) => {
     setConfirm(next)
     setConfirmOpen(true)
-  }
-
-  const keyEntry = useApiKeyEntry((result) => {
-    toast({ message: result === 'verified' ? 'API Key 를 확인하고 저장했어요' : 'API Key 를 저장했어요. 확인은 다음 분석 때 해요.' })
-  })
-
-  const commitModel = () => {
-    const value = modelDraft.trim()
-    if (!value || value === DEFAULT_GEMINI_MODEL) {
-      resetModel()
-      setModelDraft(DEFAULT_GEMINI_MODEL)
-      return
-    }
-    if (value !== model) {
-      setModel(value)
-      toast({ message: `모델을 ${value} 로 바꿨어요` })
-    }
   }
 
   const exportBackup = async () => {
@@ -110,10 +79,7 @@ export function SettingsView({
   const onConfirm = () => {
     setConfirmOpen(false)
     if (!confirm) return
-    if (confirm.type === 'deleteKey') {
-      removeApiKey()
-      toast({ message: 'API Key 를 지웠어요' })
-    } else if (confirm.type === 'clearAll') {
+    if (confirm.type === 'clearAll') {
       onClearAll()
       toast({ message: '모든 소모품을 지웠어요' })
     } else {
@@ -126,85 +92,7 @@ export function SettingsView({
     <>
       <PageHeader title="설정" />
       <div className="px-4">
-        <Group
-          title="Gemini API Key"
-          footer={
-            <>
-              키는 이 기기의 브라우저 저장소에만 두고, 주문내역 캡처를 분석할 때 Google Gemini API 로만 보내요. 저장할 때 키가 맞는지 한 번 확인해요.{' '}
-              <a
-                href={GEMINI_KEY_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-semibold text-ink-2 underline underline-offset-2"
-              >
-                Google AI Studio 에서 키 발급
-              </a>
-            </>
-          }
-        >
-          <div className="flex items-center gap-3 px-4 py-3">
-            <span className="grid size-8 shrink-0 place-items-center rounded-[9px] bg-fill text-ink-2">
-              <KeyRound size={17} />
-            </span>
-            <span className="flex-1 text-[16px]">저장된 키</span>
-            <span className={`text-[15px] tabular-nums ${apiKey ? 'font-medium text-ink' : 'text-ink-3'}`}>
-              {apiKey ? maskKey(apiKey) : '없음'}
-            </span>
-          </div>
-          <div className="border-t border-line px-4 py-3">
-            <ApiKeyInput
-              value={keyEntry.draft}
-              onChange={keyEntry.setDraft}
-              onSubmit={() => void keyEntry.submit()}
-              error={keyEntry.error}
-              disabled={keyEntry.checking}
-              placeholder={apiKey ? '새 키로 바꾸기' : 'AIza 로 시작하는 키'}
-            />
-            <div className="mt-2.5 flex gap-2">
-              <Button
-                className="flex-1"
-                onClick={() => void keyEntry.submit()}
-                disabled={!keyEntry.draft.trim() || keyEntry.checking}
-              >
-                {keyEntry.checking ? (
-                  <>
-                    <LoaderCircle size={18} className="animate-spin" />
-                    키 확인 중
-                  </>
-                ) : (
-                  '저장'
-                )}
-              </Button>
-              {apiKey && (
-                <Button variant="danger-soft" onClick={() => ask({ type: 'deleteKey' })}>
-                  삭제
-                </Button>
-              )}
-            </div>
-          </div>
-          <div className="flex items-center gap-3 border-t border-line px-4 py-2.5">
-            <label htmlFor="gemini-model" className="shrink-0 text-[16px]">
-              모델
-            </label>
-            <input
-              id="gemini-model"
-              value={modelDraft}
-              onChange={(event) => setModelDraft(event.target.value)}
-              onBlur={commitModel}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') event.currentTarget.blur()
-              }}
-              autoComplete="off"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              enterKeyHint="done"
-              className="min-w-0 flex-1 bg-transparent py-1.5 text-right text-[16px] text-ink-2 outline-none"
-            />
-          </div>
-        </Group>
-
-        <Group title="데이터" footer="백업 파일에는 API Key 를 넣지 않아요. 불러오면 지금 목록을 백업 내용으로 바꿔요.">
+        <Group title="데이터" footer="불러오면 지금 목록을 백업 내용으로 바꿔요.">
           <div className="flex items-center gap-3 px-4 py-3">
             <span className="flex-1 text-[16px]">등록된 소모품</span>
             <span className="text-[15px] text-ink-3 tabular-nums">{items.length}개</span>
@@ -236,7 +124,7 @@ export function SettingsView({
         {!standalone && (
           <Group
             title="홈 화면에 추가"
-            footer="홈 화면 앱은 Safari 와 저장 공간이 따로예요. 앱으로 연 뒤 API Key 를 다시 넣거나 백업 파일로 옮겨 주세요."
+            footer="홈 화면 앱은 Safari 와 저장 공간이 따로예요. Safari 에서 쓰던 목록은 백업 파일로 옮겨 주세요."
           >
             <ol className="flex flex-col gap-3 px-4 py-3.5 text-[15px] leading-[22px] text-ink-2">
               <li className="flex items-center gap-3">
@@ -294,21 +182,13 @@ export function SettingsView({
         onClose={() => setConfirmOpen(false)}
         onConfirm={onConfirm}
         tone={confirm?.type === 'restore' ? 'default' : 'danger'}
-        title={
-          confirm?.type === 'deleteKey'
-            ? 'API Key 를 지울까요?'
-            : confirm?.type === 'clearAll'
-              ? '모든 소모품을 지울까요?'
-              : '백업으로 바꿀까요?'
-        }
+        title={confirm?.type === 'clearAll' ? '모든 소모품을 지울까요?' : '백업으로 바꿀까요?'}
         message={
-          confirm?.type === 'deleteKey'
-            ? '지우면 주문내역 입고를 쓰려면 키를 다시 넣어야 해요.'
-            : confirm?.type === 'clearAll'
-              ? `소모품 ${items.length}개와 교체 기록이 모두 지워져요. 되돌릴 수 없어요.`
-              : confirm?.type === 'restore'
-                ? `지금 목록 ${items.length}개를 백업의 ${confirm.items.length}개로 바꿔요.`
-                : undefined
+          confirm?.type === 'clearAll'
+            ? `소모품 ${items.length}개와 교체 기록이 모두 지워져요. 되돌릴 수 없어요.`
+            : confirm?.type === 'restore'
+              ? `지금 목록 ${items.length}개를 백업의 ${confirm.items.length}개로 바꿔요.`
+              : undefined
         }
         confirmLabel={confirm?.type === 'restore' ? '불러오기' : '지우기'}
       />

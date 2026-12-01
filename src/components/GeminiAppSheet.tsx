@@ -1,8 +1,7 @@
-import { Check, ChevronDown, ClipboardPaste, Copy, ImagePlus, LoaderCircle, Send } from 'lucide-react'
+import { Check, ClipboardPaste, Copy, ImagePlus, LoaderCircle, Send } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import {
   type AppAnswer,
-  type AppOther,
   buildAppPrompt,
   emptyAnswerMessage,
   GEMINI_APP_URL,
@@ -11,8 +10,7 @@ import {
   saveAppPromptSnapshot,
 } from '../lib/appPrompt'
 import { MAX_IMAGES, toPngBlob } from '../lib/image'
-import { mergeMatchRows } from '../services/gemini'
-import type { ConsumableItem, StockMatch } from '../types'
+import type { ConsumableItem } from '../types'
 import { Button } from './Button'
 import { Sheet } from './Sheet'
 import { useToast } from './toast-context'
@@ -23,8 +21,8 @@ export interface GeminiAppSheetProps {
   /** Gemini 로 보낸 뒤 돌아와 다시 연 창이면 true: 붙여넣기 단계부터 보여 준다 */
   returning?: boolean
   onClose: () => void
-  /** 읽은 결과. 받는 쪽에서 확인 없이 바로 재고에 더한다 */
-  onResult: (matches: StockMatch[]) => void
+  /** 읽은 결과. 받는 쪽에서 확인 없이 바로 재고에 더하고 새 소모품을 등록한다 */
+  onResult: (answer: AppAnswer) => void
 }
 
 function canReadClipboard(): boolean {
@@ -44,17 +42,6 @@ function canCopyImages(): boolean {
   return typeof ClipboardItem !== 'undefined' && typeof navigator.clipboard?.write === 'function'
 }
 
-interface ReviewOther extends AppOther {
-  key: number
-  /** 더할 소모품. 빈 글이면 더하지 않음 */
-  itemId: string
-}
-
-interface Review {
-  matches: StockMatch[]
-  others: ReviewOther[]
-}
-
 function useObjectUrls(files: File[]): string[] {
   const urls = useMemo(() => files.map((file) => URL.createObjectURL(file)), [files])
   useEffect(() => () => urls.forEach((url) => URL.revokeObjectURL(url)), [urls])
@@ -63,7 +50,7 @@ function useObjectUrls(files: File[]): string[] {
 
 /**
  * Gemini 앱으로 읽기: 사진을 고르고 프롬프트와 함께 Gemini 에 보낸 뒤,
- * 돌아와 답을 붙여 넣으면 바로 재고에 더한다. 목록과 맞추지 못한 상품이 있으면 더할 소모품을 고르게 한다. 웹앱은 Gemini 앱에 보내기를 대신 누르거나 답을 받아 올 수 없어
+ * 돌아와 답을 붙여 넣으면 바로 재고에 더하고, 목록에 없던 소모품은 Gemini 가 붙인 분류로 새로 등록한다. 웹앱은 Gemini 앱에 보내기를 대신 누르거나 답을 받아 올 수 없어
  * 보내기와 답 복사는 사용자가 한다.
  */
 export function GeminiAppSheet({ open, items, returning = false, onClose, onResult }: GeminiAppSheetProps) {
@@ -75,7 +62,6 @@ export function GeminiAppSheet({ open, items, returning = false, onClose, onResu
   const [manual, setManual] = useState(!canReadClipboard())
   const [text, setText] = useState('')
   const [error, setError] = useState('')
-  const [review, setReview] = useState<Review | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const urls = useObjectUrls(files)
   const prompt = buildAppPrompt(items)
@@ -173,31 +159,13 @@ export function GeminiAppSheet({ open, items, returning = false, onClose, onResu
       setError(caught instanceof Error ? caught.message : '결과를 읽지 못했어요.')
       return
     }
-    if (answer.matches.length === 0 && answer.others.length === 0) {
+    if (answer.matches.length === 0 && answer.newItems.length === 0) {
       setError(emptyAnswerMessage(answer.photos))
       return
     }
     setError('')
-    // 모두 맞췄으면 확인 없이 바로 더한다. 못 맞춘 상품이 있으면 더할 소모품을 고르게 한다
-    if (answer.others.length === 0) {
-      onResult(answer.matches)
-      return
-    }
-    setReview({ matches: answer.matches, others: answer.others.map((other, key) => ({ ...other, key, itemId: '' })) })
+    onResult(answer)
   }
-
-  const reviewed = review
-    ? mergeMatchRows(
-        [
-          ...review.matches,
-          ...review.others
-            .filter((other) => other.itemId)
-            .map((other) => ({ itemId: other.itemId, matchedName: other.matchedName, addedQuantity: other.quantity })),
-        ],
-        (row) => (typeof row.itemId === 'string' ? row.itemId : null),
-      )
-    : []
-  const names = new Map(items.map((item) => [item.id, item.name]))
 
   const pasteResult = async () => {
     try {
@@ -208,77 +176,6 @@ export function GeminiAppSheet({ open, items, returning = false, onClose, onResu
     }
   }
 
-  if (review) {
-    return (
-      <Sheet
-        open={open}
-        onClose={onClose}
-        title="Gemini 답 확인"
-        description="등록한 소모품과 맞추지 못한 상품이 있어요. 더할 소모품을 고르거나 그대로 두세요."
-        footer={
-          <Button size="lg" block disabled={reviewed.length === 0} onClick={() => onResult(reviewed)}>
-            재고에 더하기{reviewed.length > 0 ? ` (${reviewed.length}개 품목)` : ''}
-          </Button>
-        }
-      >
-        <div className="pt-1">
-          {review.matches.length > 0 && (
-            <section className="mb-4">
-              <p className="px-1 text-[13px] font-semibold text-ink-3">바로 더할 것</p>
-              <ul className="mt-1.5 flex flex-col gap-1.5">
-                {review.matches.map((match) => (
-                  <li key={match.itemId} className="flex items-center gap-3 rounded-xl bg-fill px-3.5 py-2.5">
-                    <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{names.get(match.itemId)}</span>
-                    <span className="text-[15px] text-ink-2 tabular-nums">+{match.addedQuantity}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          <p className="px-1 text-[13px] font-semibold text-ink-3">맞추지 못한 상품 {review.others.length}개</p>
-          <ul className="mt-1.5 flex flex-col gap-2.5">
-            {review.others.map((other) => (
-              <li key={other.key} className="rounded-2xl border border-line p-3.5">
-                <p className="line-clamp-2 text-[14px] leading-5">{other.matchedName}</p>
-                <p className="mt-0.5 text-[13px] leading-[18px] text-ink-3">
-                  낱개 <span className="tabular-nums">{other.quantity}</span>개
-                </p>
-                <div className="relative mt-2.5">
-                  <select
-                    value={other.itemId}
-                    aria-label={`${other.matchedName}, 더할 소모품`}
-                    onChange={(event) => {
-                      const itemId = event.target.value
-                      setReview((prev) =>
-                        prev ? { ...prev, others: prev.others.map((o) => (o.key === other.key ? { ...o, itemId } : o)) } : prev,
-                      )
-                    }}
-                    className={`field h-10 appearance-none truncate pr-9 ${other.itemId ? 'font-semibold' : 'text-ink-3'}`}
-                  >
-                    <option value="">더하지 않음</option>
-                    {items.map((option) => (
-                      <option key={option.id} value={option.id}>
-                        {option.name}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown size={18} className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-ink-3" />
-                </div>
-              </li>
-            ))}
-          </ul>
-          <button
-            type="button"
-            onClick={() => setReview(null)}
-            className="mt-4 text-[14px] font-semibold text-ink-2 underline underline-offset-2"
-          >
-            다시 붙여 넣기
-          </button>
-        </div>
-      </Sheet>
-    )
-  }
-
   return (
     <Sheet
       open={open}
@@ -286,8 +183,8 @@ export function GeminiAppSheet({ open, items, returning = false, onClose, onResu
       title="Gemini 앱으로 읽기"
       description={
         sent
-          ? 'Gemini 답을 복사했으면 아래 단추를 눌러요. 확인 없이 바로 재고에 더하고, 알림에서 되돌릴 수 있어요.'
-          : '사진과 프롬프트를 Gemini 로 보내고, 답을 붙여 넣으면 재고에 바로 더해요.'
+          ? 'Gemini 답을 복사했으면 아래 단추를 눌러요. 재고에 바로 더하고 없던 소모품은 새로 등록해요. 알림에서 되돌릴 수 있어요.'
+          : '사진과 프롬프트를 Gemini 로 보내고, 답을 붙여 넣으면 재고에 바로 더해요. 없던 소모품은 분류를 붙여 새로 등록해요.'
       }
       footer={
         manual ? (
@@ -349,7 +246,7 @@ export function GeminiAppSheet({ open, items, returning = false, onClose, onResu
           <p className="mt-0.5 text-[13px] leading-[18px] text-ink-3">
             {copyable
               ? '사진과 프롬프트를 함께 복사하고 Gemini 를 열어요. Gemini 입력 칸을 길게 눌러 붙여 넣고, 사진이 붙었는지 본 뒤 보내요.'
-              : `Gemini 에서 사진을 첨부하고, 복사한 프롬프트를 붙여 넣어 보내요. 등록한 소모품 ${items.length}개가 들어가요.`}
+              : `Gemini 에서 사진을 첨부하고, 복사한 프롬프트를 붙여 넣어 보내요. 등록한 소모품 ${items.length}개와 분류가 들어가요.`}
           </p>
           {copyable ? (
             <Button variant={sent ? 'secondary' : 'primary'} block className="mt-2.5" disabled={!pngs} onClick={copyAllAndOpen}>

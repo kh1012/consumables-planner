@@ -65,6 +65,10 @@ export function HomeView({ items, today, onAdd, onEdit, onReplace, onImport }: H
               <Plus size={20} strokeWidth={2.4} />
               소모품 추가
             </Button>
+            <Button size="lg" block variant="secondary" className="mt-2" onClick={onImport}>
+              <ScanLine size={19} strokeWidth={2.2} />
+              주문내역으로 등록
+            </Button>
           </EmptyCard>
 
           <h2 className="mt-7 mb-2 px-1 text-[13px] font-semibold text-ink-3">자주 쓰는 항목으로 시작</h2>

@@ -77,12 +77,34 @@ export function useConsumables() {
     [setItems],
   )
 
+  /** 주문내역 입고: 등록한 소모품에 여분을 더하고, 없던 소모품은 새로 등록한다. 새로 만든 품목을 돌려준다 */
+  const importOrder = useCallback(
+    (matches: StockMatch[], drafts: ItemDraft[]) => {
+      // id 는 상태를 바꾸기 전에 정한다(StrictMode 가 updater 를 두 번 불러도 같은 품목이 되게)
+      const created = drafts.flatMap((draft) => {
+        try {
+          return [createItem(draft)]
+        } catch {
+          return []
+        }
+      })
+      let summary = { changed: 0, total: 0 }
+      setItems((prev) => {
+        const result = applyStock(prev, matches)
+        summary = { changed: result.changed, total: result.total }
+        return [...result.items, ...created]
+      })
+      return { ...summary, created }
+    },
+    [setItems],
+  )
+
   const replaceAll = useCallback((next: ConsumableItem[]) => setItems(next), [setItems])
   const clearAll = useCallback(() => setItems(EMPTY), [setItems])
 
   return useMemo(
-    () => ({ items, add, update, restore, remove, replace, addStock, replaceAll, clearAll }),
-    [items, add, update, restore, remove, replace, addStock, replaceAll, clearAll],
+    () => ({ items, add, update, restore, remove, replace, addStock, importOrder, replaceAll, clearAll }),
+    [items, add, update, restore, remove, replace, addStock, importOrder, replaceAll, clearAll],
   )
 }
 
