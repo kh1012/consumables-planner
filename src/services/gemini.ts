@@ -314,7 +314,7 @@ interface GeminiResponse {
   candidates?: { content?: { parts?: GeminiPart[] }; finishReason?: string }[]
 }
 
-function stripCodeFence(text: string): string {
+export function stripCodeFence(text: string): string {
   const fenced = text.trim().match(/```(?:json)?\s*([\s\S]*?)\s*```/i)
   return fenced ? fenced[1] : text.trim()
 }

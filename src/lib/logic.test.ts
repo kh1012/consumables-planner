@@ -17,7 +17,8 @@ import {
   finishAppSession,
   hasPendingAppSession,
   loadAppPromptSnapshot,
-  parseAppResult,
+  emptyAnswerMessage,
+  parseAppAnswer,
   saveAppPromptSnapshot,
 } from './appPrompt'
 import type { ConsumableItem } from '../types'
@@ -360,14 +361,17 @@ describe('Gemini 앱 결과 붙여넣기', () => {
     { id: 'u-oralb', name: '오랄비 칫솔모' },
   ]
 
-  it('프롬프트에 번호 붙인 목록과 답 형식이 들어간다', () => {
+  it('프롬프트에 번호 붙인 목록, 사진 수 확인 규칙, 객체 답 형식이 들어간다', () => {
     const prompt = buildAppPrompt(items)
     expect(prompt).toContain('1. 브리타 정수기 필터\n2. 질레트 면도날\n3. 오랄비 칫솔모')
-    expect(prompt).toContain('"no":1')
+    expect(prompt).toContain('사진이 없으면 photos 를 0 으로')
+    expect(prompt).toContain('"photos":2')
+    expect(prompt).toContain('"found":[{"no":1')
+    expect(prompt).toContain('"others":[')
     expect(prompt).not.toContain('u-brita')
   })
 
-  it('앞뒤 설명과 코드 블록이 붙은 답도 읽고, 이름이 맞으면 이름으로 찾는다', () => {
+  it('옛 배열 답: 앞뒤 설명과 코드 블록이 붙어도 읽고, 이름이 맞으면 이름으로 찾는다', () => {
     const answer = [
       '주문내역에서 찾은 결과예요.',
       '```json',
@@ -378,21 +382,67 @@ describe('Gemini 앱 결과 붙여넣기', () => {
       '```',
       '도움이 되었길 바라요.',
     ].join('\n')
-    expect(parseAppResult(answer, items, null)).toEqual([
-      { itemId: 'u-razor', matchedName: '질레트 퓨전 8입 + 질레트 4입', addedQuantity: 12 },
-      { itemId: 'u-brita', matchedName: '브리타 막스트라 6입', addedQuantity: 6 },
-    ])
+    expect(parseAppAnswer(answer, items, null)).toEqual({
+      photos: null,
+      matches: [
+        { itemId: 'u-razor', matchedName: '질레트 퓨전 8입 + 질레트 4입', addedQuantity: 12 },
+        { itemId: 'u-brita', matchedName: '브리타 막스트라 6입', addedQuantity: 6 },
+      ],
+      others: [],
+    })
+  })
+
+  it('객체 답: found 는 소모품으로, others 는 고를 상품으로 나눈다', () => {
+    const answer = [
+      '```json',
+      JSON.stringify({
+        photos: 2,
+        found: [
+          { no: 3, name: '오랄비 칫솔모', matchedName: '오랄비 칫솔모 4입 x 2', addedQuantity: 8 },
+          { no: 7, name: '없는 소모품', matchedName: '다이슨 필터', addedQuantity: 1 },
+        ],
+        others: [
+          { matchedName: '삼다수 2L 12개', quantity: 12 },
+          { matchedName: '', quantity: 3 },
+          { matchedName: '취소된 상품', quantity: 0 },
+        ],
+      }),
+      '```',
+    ].join('\n')
+    expect(parseAppAnswer(answer, items, null)).toEqual({
+      photos: 2,
+      matches: [{ itemId: 'u-oralb', matchedName: '오랄비 칫솔모 4입 x 2', addedQuantity: 8 }],
+      others: [
+        { matchedName: '다이슨 필터', quantity: 1 },
+        { matchedName: '삼다수 2L 12개', quantity: 12 },
+      ],
+    })
+  })
+
+  it('객체 답의 앞뒤에 설명이 붙어도 읽고, 사진이 없으면 photos 0', () => {
+    const answer = '사진이 첨부되지 않았어요.\n{"photos": 0, "found": [], "others": []}\n사진을 넣어 주세요.'
+    expect(parseAppAnswer(answer, items, null)).toEqual({ photos: 0, matches: [], others: [] })
   })
 
   it('이름이 다르면 프롬프트를 복사한 때의 번호 순서로 찾는다', () => {
     const answer = '[{"no": 1, "name": "?", "matchedName": "칫솔모 4입", "addedQuantity": 4}]'
-    expect(parseAppResult(answer, items, ['u-oralb', 'u-brita', 'u-razor'])[0].itemId).toBe('u-oralb')
-    expect(parseAppResult(answer, items, null)[0].itemId).toBe('u-brita')
-    expect(parseAppResult(answer, items, ['u-deleted'])).toEqual([])
+    expect(parseAppAnswer(answer, items, ['u-oralb', 'u-brita', 'u-razor']).matches[0].itemId).toBe('u-oralb')
+    expect(parseAppAnswer(answer, items, null).matches[0].itemId).toBe('u-brita')
+    expect(parseAppAnswer(answer, items, ['u-deleted'])).toEqual({
+      photos: null,
+      matches: [],
+      others: [{ matchedName: '칫솔모 4입', quantity: 4 }],
+    })
   })
 
   it('JSON 이 없으면 Error', () => {
-    expect(() => parseAppResult('맞는 상품을 찾지 못했어요', items, null)).toThrow('결과를 읽지 못했어요')
+    expect(() => parseAppAnswer('맞는 상품을 찾지 못했어요', items, null)).toThrow('결과를 읽지 못했어요')
+  })
+
+  it('아무것도 못 찾은 답은 사진이 안 붙은 경우와 못 읽은 경우를 다른 글로 알린다', () => {
+    expect(emptyAnswerMessage(0)).toContain('사진을 받지 못했어요')
+    expect(emptyAnswerMessage(null)).toContain('사진이 붙어 있었는지')
+    expect(emptyAnswerMessage(2)).toContain('사진 2장에서')
   })
 
   it('보낸 뒤 30분 안이고 붙여 넣기 전이면 돌아왔을 때 다시 연다', () => {
