@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { ApiKeySheet } from './components/ApiKeySheet'
 import { ConfirmSheet } from './components/ConfirmSheet'
+import { GeminiAppSheet } from './components/GeminiAppSheet'
+import { ImportChooserSheet } from './components/ImportChooserSheet'
 import { ImportSheet } from './components/ImportSheet'
 import { ItemFormSheet } from './components/ItemFormSheet'
 import { TabBar, type TabId } from './components/TabBar'
@@ -40,6 +42,8 @@ interface ImportState {
   open: boolean
   session: number
   files: File[]
+  /** Gemini 앱에서 읽어 붙여 넣은 결과 */
+  matches?: StockMatch[]
 }
 
 export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
@@ -57,6 +61,8 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
   const [keySheet, setKeySheet] = useState<KeySheetState>({ open: false, session: 0, mode: 'first' })
   const [importState, setImportState] = useState<ImportState>({ open: false, session: 0, files: [] })
   const imageInputRef = useRef<HTMLInputElement>(null)
+  const [chooserOpen, setChooserOpen] = useState(false)
+  const [appSheet, setAppSheet] = useState({ open: false, session: 0 })
   const swRegistration = useRef<ServiceWorkerRegistration | null>(null)
 
   const buyCount = useMemo(() => items.filter((item) => needsPurchase(item, today)).length, [items, today])
@@ -173,11 +179,21 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
       toast({ message: '먼저 소모품을 등록해 주세요' })
       return
     }
+    setChooserOpen(true)
+  }
+
+  const choosePhotos = () => {
+    setChooserOpen(false)
     if (!apiKey.trim()) {
       setKeySheet((prev) => ({ open: true, session: prev.session + 1, mode: 'first' }))
       return
     }
     imageInputRef.current?.click()
+  }
+
+  const chooseGeminiApp = () => {
+    setChooserOpen(false)
+    setAppSheet((prev) => ({ open: true, session: prev.session + 1 }))
   }
 
   const closeKeySheet = () => setKeySheet((prev) => ({ ...prev, open: false }))
@@ -314,10 +330,30 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
         }
       />
 
+      <ImportChooserSheet
+        open={chooserOpen}
+        hasKey={Boolean(apiKey.trim())}
+        onClose={() => setChooserOpen(false)}
+        onPhotos={choosePhotos}
+        onGeminiApp={chooseGeminiApp}
+      />
+
+      <GeminiAppSheet
+        key={appSheet.session}
+        open={appSheet.open}
+        items={items}
+        onClose={() => setAppSheet((prev) => ({ ...prev, open: false }))}
+        onResult={(matches) => {
+          setAppSheet((prev) => ({ ...prev, open: false }))
+          setImportState((prev) => ({ open: true, session: prev.session + 1, files: [], matches }))
+        }}
+      />
+
       <ImportSheet
         key={importState.session}
         open={importState.open}
         files={importState.files}
+        initialMatches={importState.matches}
         items={items}
         apiKey={apiKey}
         model={model}

@@ -315,8 +315,52 @@ interface GeminiResponse {
 }
 
 function stripCodeFence(text: string): string {
-  const fenced = text.trim().match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)
+  const fenced = text.trim().match(/```(?:json)?\s*([\s\S]*?)\s*```/i)
   return fenced ? fenced[1] : text.trim()
+}
+
+/** 글에서 JSON 배열을 꺼낸다. 코드 블록이나 앞뒤 설명이 붙어 있어도 첫 [ 부터 마지막 ] 까지 읽어 본다 */
+export function extractJsonRows(text: string): unknown[] | null {
+  const body = stripCodeFence(text)
+  const candidates = [body]
+  const first = body.indexOf('[')
+  const last = body.lastIndexOf(']')
+  if (first >= 0 && last > first) candidates.push(body.slice(first, last + 1))
+  for (const candidate of candidates) {
+    try {
+      const parsed: unknown = JSON.parse(candidate)
+      if (Array.isArray(parsed)) return parsed
+      const items = (parsed as { items?: unknown })?.items
+      if (Array.isArray(items)) return items
+    } catch {
+      // 다음 후보
+    }
+  }
+  return null
+}
+
+/** 답의 줄을 등록된 소모품 id 로 바꾸고, 1 이상 수량만 남겨 id 별로 합친다 */
+export function mergeMatchRows(rows: unknown[], resolveId: (row: Record<string, unknown>) => string | null): StockMatch[] {
+  const merged = new Map<string, StockMatch>()
+  for (const row of rows) {
+    if (typeof row !== 'object' || row === null) continue
+    const r = row as Record<string, unknown>
+    const itemId = resolveId(r)
+    if (!itemId) continue
+    const quantity = Math.round(Number(r.addedQuantity))
+    if (!Number.isFinite(quantity) || quantity < 1) continue
+    const matchedName = typeof r.matchedName === 'string' ? r.matchedName.trim() : ''
+    const prev = merged.get(itemId)
+    if (prev) {
+      prev.addedQuantity += quantity
+      if (matchedName && !prev.matchedName.includes(matchedName)) {
+        prev.matchedName = prev.matchedName ? `${prev.matchedName} + ${matchedName}` : matchedName
+      }
+    } else {
+      merged.set(itemId, { itemId, matchedName, addedQuantity: quantity })
+    }
+  }
+  return [...merged.values()]
 }
 
 /** Gemini 응답에서 JSON 배열을 꺼내고, 등록된 itemId · 1 이상 수량만 남겨 itemId 별로 합친다 */
@@ -336,38 +380,7 @@ export function parseGeminiResponse(data: unknown, validIds: Set<string>): Stock
     }
     throw new GeminiError('parse', '분석 결과가 비어 있어요. 다시 시도해 주세요.')
   }
-
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(stripCodeFence(text))
-  } catch {
-    throw new GeminiError('parse', '분석 결과를 읽지 못했어요. 다시 시도해 주세요.')
-  }
-  const rows = Array.isArray(parsed)
-    ? parsed
-    : Array.isArray((parsed as { items?: unknown })?.items)
-      ? (parsed as { items: unknown[] }).items
-      : null
+  const rows = extractJsonRows(text)
   if (!rows) throw new GeminiError('parse', '분석 결과를 읽지 못했어요. 다시 시도해 주세요.')
-
-  const merged = new Map<string, StockMatch>()
-  for (const row of rows) {
-    if (typeof row !== 'object' || row === null) continue
-    const r = row as Record<string, unknown>
-    const itemId = typeof r.itemId === 'string' ? r.itemId : ''
-    if (!validIds.has(itemId)) continue
-    const quantity = Math.round(Number(r.addedQuantity))
-    if (!Number.isFinite(quantity) || quantity < 1) continue
-    const matchedName = typeof r.matchedName === 'string' ? r.matchedName.trim() : ''
-    const prev = merged.get(itemId)
-    if (prev) {
-      prev.addedQuantity += quantity
-      if (matchedName && !prev.matchedName.includes(matchedName)) {
-        prev.matchedName = prev.matchedName ? `${prev.matchedName} + ${matchedName}` : matchedName
-      }
-    } else {
-      merged.set(itemId, { itemId, matchedName, addedQuantity: quantity })
-    }
-  }
-  return [...merged.values()]
+  return mergeMatchRows(rows, (r) => (typeof r.itemId === 'string' && validIds.has(r.itemId) ? r.itemId : null))
 }

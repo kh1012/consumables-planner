@@ -11,6 +11,7 @@ import {
 } from '../services/gemini'
 import { perImageBudget } from './image'
 import { normalizeApiKey } from './apiKey'
+import { buildAppPrompt, parseAppResult } from './appPrompt'
 import type { ConsumableItem } from '../types'
 import { buildBackup, parseBackup } from './backup'
 import { coupangSearchUrl } from './coupang'
@@ -341,5 +342,48 @@ describe('사진 여러 장', () => {
     const auth = await run([fail(400, 'API key not valid. Please pass a valid API key.')])
     expect(auth.urls).toHaveLength(1)
     expect(auth).toMatchObject({ error: { kind: 'auth' } })
+  })
+})
+
+describe('Gemini 앱 결과 붙여넣기', () => {
+  const items = [
+    { id: 'u-brita', name: '브리타 정수기 필터' },
+    { id: 'u-razor', name: '질레트 면도날' },
+    { id: 'u-oralb', name: '오랄비 칫솔모' },
+  ]
+
+  it('프롬프트에 번호 붙인 목록과 답 형식이 들어간다', () => {
+    const prompt = buildAppPrompt(items)
+    expect(prompt).toContain('1. 브리타 정수기 필터\n2. 질레트 면도날\n3. 오랄비 칫솔모')
+    expect(prompt).toContain('"no":1')
+    expect(prompt).not.toContain('u-brita')
+  })
+
+  it('앞뒤 설명과 코드 블록이 붙은 답도 읽고, 이름이 맞으면 이름으로 찾는다', () => {
+    const answer = [
+      '주문내역에서 찾은 결과예요.',
+      '```json',
+      '[{"no": 9, "name": "질레트 면도날", "matchedName": "질레트 퓨전 8입", "addedQuantity": 8},',
+      ' {"no": 1, "name": "브리타 필터", "matchedName": "브리타 막스트라 6입", "addedQuantity": "6"},',
+      ' {"no": 2, "name": "질레트 면도날", "matchedName": "질레트 4입", "addedQuantity": 4},',
+      ' {"no": 3, "name": "오랄비 칫솔모", "matchedName": "취소된 주문", "addedQuantity": 0}]',
+      '```',
+      '도움이 되었길 바라요.',
+    ].join('\n')
+    expect(parseAppResult(answer, items, null)).toEqual([
+      { itemId: 'u-razor', matchedName: '질레트 퓨전 8입 + 질레트 4입', addedQuantity: 12 },
+      { itemId: 'u-brita', matchedName: '브리타 막스트라 6입', addedQuantity: 6 },
+    ])
+  })
+
+  it('이름이 다르면 프롬프트를 복사한 때의 번호 순서로 찾는다', () => {
+    const answer = '[{"no": 1, "name": "?", "matchedName": "칫솔모 4입", "addedQuantity": 4}]'
+    expect(parseAppResult(answer, items, ['u-oralb', 'u-brita', 'u-razor'])[0].itemId).toBe('u-oralb')
+    expect(parseAppResult(answer, items, null)[0].itemId).toBe('u-brita')
+    expect(parseAppResult(answer, items, ['u-deleted'])).toEqual([])
+  })
+
+  it('JSON 이 없으면 Error', () => {
+    expect(() => parseAppResult('맞는 상품을 찾지 못했어요', items, null)).toThrow('결과를 읽지 못했어요')
   })
 })
