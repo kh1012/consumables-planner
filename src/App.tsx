@@ -57,6 +57,7 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
   const [keySheet, setKeySheet] = useState<KeySheetState>({ open: false, session: 0, mode: 'first' })
   const [importState, setImportState] = useState<ImportState>({ open: false, session: 0, files: [] })
   const imageInputRef = useRef<HTMLInputElement>(null)
+  const swRegistration = useRef<ServiceWorkerRegistration | null>(null)
 
   const buyCount = useMemo(() => items.filter((item) => needsPurchase(item, today)).length, [items, today])
   const editingItem = form.editId ? items.find((item) => item.id === form.editId) : undefined
@@ -70,6 +71,7 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
   } = useRegisterSW({
     onRegisteredSW(_url, registration) {
       if (!registration) return
+      swRegistration.current = registration
       window.setInterval(() => {
         if (navigator.onLine) void registration.update()
       }, UPDATE_CHECK_MS)
@@ -92,6 +94,11 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
   useEffect(() => {
     document.documentElement.style.setProperty('--fab-space', showFab ? FAB_SPACE : '0px')
   }, [showFab])
+
+  // 설정을 열 때 바로 새 버전을 확인한다. 새 버전이 받아지면 needRefresh 가 켜진다
+  const checkForUpdate = useCallback(() => {
+    if (navigator.onLine) void swRegistration.current?.update().catch(() => {})
+  }, [])
 
   const changeTab = useCallback((next: TabId) => {
     setTab(next)
@@ -208,7 +215,15 @@ export default function App({ apiKeyFromUrl }: { apiKeyFromUrl: boolean }) {
         )}
         {tab === 'buy' && <ShoppingView items={items} today={today} onEdit={openEdit} onImport={startImport} />}
         {tab === 'settings' && (
-          <SettingsView items={items} today={today} onRestore={store.replaceAll} onClearAll={store.clearAll} />
+          <SettingsView
+            items={items}
+            today={today}
+            onRestore={store.replaceAll}
+            onClearAll={store.clearAll}
+            updateAvailable={needRefresh}
+            onCheckUpdate={checkForUpdate}
+            onUpdate={() => void updateServiceWorker(true)}
+          />
         )}
       </main>
 

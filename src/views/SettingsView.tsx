@@ -1,5 +1,5 @@
-import { ChevronRight, Download, KeyRound, LoaderCircle, Share, SquarePlus, Trash2, Upload } from 'lucide-react'
-import { type ReactNode, useRef, useState } from 'react'
+import { ArrowDownToLine, ChevronRight, Download, KeyRound, LoaderCircle, Share, SquarePlus, Trash2, Upload } from 'lucide-react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { ApiKeyInput } from '../components/ApiKeyInput'
 import { Button } from '../components/Button'
 import { ConfirmSheet } from '../components/ConfirmSheet'
@@ -17,6 +17,10 @@ export interface SettingsViewProps {
   today: string
   onRestore: (items: ConsumableItem[]) => void
   onClearAll: () => void
+  /** 새 버전을 받아 두어 다시 열면 바뀌는 상태 */
+  updateAvailable: boolean
+  onCheckUpdate: () => void
+  onUpdate: () => void
 }
 
 type Confirm =
@@ -38,7 +42,15 @@ function maskKey(key: string): string {
   return `${key.slice(0, 4)}••••${key.slice(-4)}`
 }
 
-export function SettingsView({ items, today, onRestore, onClearAll }: SettingsViewProps) {
+export function SettingsView({
+  items,
+  today,
+  onRestore,
+  onClearAll,
+  updateAvailable,
+  onCheckUpdate,
+  onUpdate,
+}: SettingsViewProps) {
   const toast = useToast()
   const [apiKey, , removeApiKey] = useApiKey()
   const [model, setModel, resetModel] = useGeminiModel()
@@ -47,6 +59,11 @@ export function SettingsView({ items, today, onRestore, onClearAll }: SettingsVi
   const [confirmOpen, setConfirmOpen] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const standalone = isStandalone()
+  const [updating, setUpdating] = useState(false)
+
+  useEffect(() => {
+    onCheckUpdate()
+  }, [onCheckUpdate])
 
   const ask = (next: Exclude<Confirm, null>) => {
     setConfirm(next)
@@ -245,7 +262,23 @@ export function SettingsView({ items, today, onRestore, onClearAll }: SettingsVi
 
         <Group title="정보" footer="모든 데이터는 이 기기에만 저장돼요. 서버로 보내지 않아요.">
           <div className="flex items-center gap-3 px-4 py-3">
-            <span className="flex-1 text-[16px]">버전</span>
+            <span className="flex flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-[16px]">
+              버전
+              {updateAvailable && (
+                <button
+                  type="button"
+                  disabled={updating}
+                  onClick={() => {
+                    setUpdating(true)
+                    onUpdate()
+                  }}
+                  className="pressable inline-flex h-7 items-center gap-1 rounded-full bg-primary px-2.5 text-[13px] font-semibold text-on-primary disabled:opacity-60"
+                >
+                  {updating ? <LoaderCircle size={14} className="animate-spin" /> : <ArrowDownToLine size={14} />}
+                  {updating ? '업데이트 중' : '업데이트 있음'}
+                </button>
+              )}
+            </span>
             <span className="text-right text-[15px] text-ink-3 tabular-nums">
               {__APP_VERSION__}
               <span className="block text-[12px] leading-4">
