@@ -17,11 +17,14 @@ export interface HomeViewProps {
   onAdd: (preset?: ItemPreset) => void
   onEdit: (id: string) => void
   onReplace: (id: string) => void
+  onDelete: (id: string) => void
   onImport: () => void
 }
 
-export function HomeView({ items, today, onAdd, onEdit, onReplace, onImport }: HomeViewProps) {
+export function HomeView({ items, today, onAdd, onEdit, onReplace, onDelete, onImport }: HomeViewProps) {
   const [category, setCategory] = useState(ALL)
+  // 왼쪽으로 밀어 삭제 단추를 연 카드. 한 번에 하나만 연다
+  const [swipedId, setSwipedId] = useState<string | null>(null)
   const scheduled = useMemo(() => sortByUrgency(items, today), [items, today])
 
   const categories = useMemo(() => {
@@ -137,6 +140,12 @@ export function HomeView({ items, today, onAdd, onEdit, onReplace, onImport }: H
                 today={today}
                 onOpen={() => onEdit(item.id)}
                 onReplace={() => onReplace(item.id)}
+                swipeOpen={swipedId === item.id}
+                onSwipeOpenChange={(open) => setSwipedId((prev) => (open ? item.id : prev === item.id ? null : prev))}
+                onDelete={() => {
+                  setSwipedId(null)
+                  onDelete(item.id)
+                }}
               />
             ))}
           </ul>

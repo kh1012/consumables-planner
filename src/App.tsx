@@ -135,6 +135,17 @@ export default function App() {
     })
   }
 
+  // 카드를 왼쪽으로 밀어 나온 삭제 단추: 묻지 않고 지우고 알림에서 되돌린다
+  const deleteItem = (id: string) => {
+    const snapshot = items.find((item) => item.id === id)
+    if (!snapshot) return
+    store.remove(id)
+    toast({
+      message: `${withObjectParticle(snapshot.name)} 삭제했어요`,
+      action: { label: '되돌리기', onClick: () => store.restore(snapshot) },
+    })
+  }
+
   const confirmReplace = () => {
     const id = replaceSheet.id
     setReplaceSheet((prev) => ({ ...prev, open: false }))
@@ -210,6 +221,7 @@ export default function App() {
             onAdd={openCreate}
             onEdit={openEdit}
             onReplace={(id) => setReplaceSheet({ open: true, id })}
+            onDelete={deleteItem}
             onImport={startImport}
           />
         )}
